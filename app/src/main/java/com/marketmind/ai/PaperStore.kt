@@ -22,6 +22,7 @@ fun Store.loadPaper(defaultCapital: Double): PaperBook {
                     p.getLong("id"), p.getString("sym"), p.getString("key"), p.getBoolean("long"),
                     p.getInt("q"), p.getInt("iq"), p.getDouble("en"), p.getDouble("sl"), p.getDouble("tg"),
                     p.getLong("t"), p.getDouble("pu"), p.getBoolean("part"), p.optString("gr", ""), p.optInt("sc", 0),
+                    p.optString("kind", "EQ"), p.optString("lbl", ""), p.optInt("lot", 1), p.optString("uk", ""), p.optBoolean("bull", true),
                 )
             },
             trades = (0 until tr.length()).map {
@@ -29,7 +30,7 @@ fun Store.loadPaper(defaultCapital: Double): PaperBook {
                 PaperTrade(
                     t.getLong("id"), t.getLong("pid"), t.getString("sym"), t.getBoolean("long"), t.getInt("q"),
                     t.getDouble("en"), t.getDouble("ex"), t.getLong("ot"), t.getLong("ct"), t.getDouble("pnl"),
-                    t.getDouble("cost"), t.getDouble("risk"), t.getString("why"), t.optString("gr", ""), t.optInt("sc", 0),
+                    t.getDouble("cost"), t.getDouble("risk"), t.getString("why"), t.optString("gr", ""), t.optInt("sc", 0), t.optString("kind", "EQ"), t.optString("lbl", ""),
                 )
             },
             log = (0 until lg.length()).map { lg.getString(it) },
@@ -46,7 +47,8 @@ fun Store.savePaper(b: PaperBook) {
         pos.put(
             JSONObject().put("id", it.id).put("sym", it.symbol).put("key", it.key).put("long", it.long)
                 .put("q", it.qty).put("iq", it.initQty).put("en", it.entry).put("sl", it.stop).put("tg", it.target)
-                .put("t", it.openedAt).put("pu", it.perUnit).put("part", it.partial).put("gr", it.grade).put("sc", it.score),
+                .put("t", it.openedAt).put("pu", it.perUnit).put("part", it.partial).put("gr", it.grade).put("sc", it.score)
+                .put("kind", it.kind).put("lbl", it.label).put("lot", it.lot).put("uk", it.underKey).put("bull", it.bullish),
         )
     }
     val tr = JSONArray()
@@ -54,7 +56,7 @@ fun Store.savePaper(b: PaperBook) {
         tr.put(
             JSONObject().put("id", it.id).put("pid", it.posId).put("sym", it.symbol).put("long", it.long).put("q", it.qty)
                 .put("en", it.entry).put("ex", it.exit).put("ot", it.openedAt).put("ct", it.closedAt).put("pnl", it.pnl)
-                .put("cost", it.cost).put("risk", it.risk).put("why", it.reason).put("gr", it.grade).put("sc", it.score),
+                .put("cost", it.cost).put("risk", it.risk).put("why", it.reason).put("gr", it.grade).put("sc", it.score).put("kind", it.kind).put("lbl", it.label),
         )
     }
     val lg = JSONArray()

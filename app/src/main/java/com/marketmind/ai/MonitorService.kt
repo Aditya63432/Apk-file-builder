@@ -108,9 +108,26 @@ class MonitorService : Service() {
         }
 
         if (st.paperAuto) {
+            // Fetch the live option chain only for an index that has a tradeable signal and no open option yet.
+            val chains = HashMap<String, OptChain>()
+            if (scan != null && paperWindow) {
+                val open = store.loadPaper(st.capital).positions
+                val want = scan.filter {
+                    it.inst.isIndex && it.tech.signal != "WAIT" && abs(it.tech.score) >= 50 && it.grade == "A" &&
+                        open.none { p -> p.underKey == it.inst.key }
+                }
+                for (w in want) {
+                    try {
+                        Upstox.bestChain(w.inst.key, st.token, now.toLocalDate())?.let { chains[w.inst.key] = it }
+                    } catch (e: Exception) {
+                        // chain unavailable this cycle: the engine simply skips the option entry
+                    }
+                    delay(250)
+                }
+            }
             var events: List<String> = emptyList()
             store.updatePaper(st.capital) { b ->
-                val r = PaperEngine.step(b, st, quotes, scan, now)
+                val r = PaperEngine.step(b, st, quotes, scan, now, chains)
                 events = r.events
                 r.book
             }

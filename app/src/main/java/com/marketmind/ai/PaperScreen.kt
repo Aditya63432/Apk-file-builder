@@ -104,7 +104,7 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
                 AppCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${if (p.long) "LONG" else "SHORT"} ${p.symbol} x${p.qty}", fontWeight = FontWeight.Bold)
+                            Text(if (p.isOpt) "BUY ${p.label}  ${p.qty / p.lot} lot${if (p.qty / p.lot > 1) "s" else ""} (qty ${p.qty})" else "${if (p.long) "LONG" else "SHORT"} ${p.symbol} x${p.qty}", fontWeight = FontWeight.Bold)
                             Text("Entry %.2f  Stop %.2f  Target %.2f".format(p.entry, p.stop, p.target), fontSize = 12.sp, color = TextDim)
                             Text("Grade ${p.grade}, score ${p.score}${if (p.partial) ", half booked" else ""}", fontSize = 11.sp, color = TextDim)
                         }
@@ -160,7 +160,7 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
                 AppCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${if (t.long) "LONG" else "SHORT"} ${t.symbol} x${t.qty}", fontWeight = FontWeight.SemiBold)
+                            Text(if (t.kind == "OPT") "OPTION ${t.label} x${t.qty}" else "${if (t.long) "LONG" else "SHORT"} ${t.symbol} x${t.qty}", fontWeight = FontWeight.SemiBold)
                             Text("%.2f to %.2f  ${t.reason}".format(t.entry, t.exit), fontSize = 12.sp, color = TextDim)
                             Text(Instant.ofEpochMilli(t.closedAt).atZone(IST).format(fmt), fontSize = 11.sp, color = TextDim)
                         }
@@ -172,10 +172,11 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
         item {
             SectionCard("How it decides") {
                 Hint("Entry: only grade-A setups with a signal score of 50 or more, and only if they agree with the Nifty and Bank Nifty trend. Entries run from 9:30 to 15:00 and at most 3 positions at once, one per stock, with a 45-minute wait before re-entering the same stock.")
+                Hint("Options: when Nifty or Bank Nifty gives a grade-A signal, it buys one at-the-money call (bullish) or put (bearish) from the live Upstox option chain, in whole lots using the real lot size, from the nearest expiry at least a day away. It only buys options, never sells or writes them. The option stop and target are the index stop and target scaled by the option's delta, with the stop between 12% and 35% of the premium. No new option after 14:30.")
                 Hint("Size: risks ${s.riskPct}% of paper equity per trade, with total position value capped at 3 times equity. Stop and target come from the trade plan (reward to risk ${s.rr}).")
                 Hint("Exits: stop-loss, target, half booked at +1R with the stop moved to breakeven, trailing at +2R, an exit if the signal flips, and square-off at 15:15.")
                 Hint("Your rules apply: max ${s.maxTrades} trades a day, stop after ${s.maxLosses} losses in a row, stop at a ${s.dailyLossPct}% daily loss.")
-                Hint("Realism: fills are 0.02% worse than the live price and each round trip costs about 0.08%. Prices are checked every 15 seconds, so a stop can fill beyond its level. Real fills, queues and gaps will still differ.", Amber)
+                Hint("Realism: fills are 0.02% worse than the live price and each round trip costs about 0.08% on shares. Options fill 0.5% worse than the ask, with flat brokerage, STT and GST estimated per trade. Prices are checked every 15 seconds, so a stop can fill beyond its level. Real fills, queues and gaps will still differ.", Amber)
                 Hint("Paper results do not guarantee real results. This is a way to test the rules with no money at risk.")
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = { confirmReset = true }) { Text("Reset paper account") }

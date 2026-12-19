@@ -255,7 +255,8 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         try {
-            val m = Upstox.ltp(all.map { it.key }, s.settings.token)
+            val optKeys = s.paper.positions.filter { it.isOpt }.map { it.key }
+            val m = Upstox.ltp((all.map { it.key } + optKeys).distinct(), s.settings.token)
             val now = ZonedDateTime.now(IST)
             _state.update { st ->
                 val merged = HashMap<String, Quote>()
@@ -264,6 +265,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                     val prev = q.prevClose ?: st.quotes[i.key]?.prevClose
                     merged[i.key] = Quote(q.ltp, prev)
                 }
+                for (k in optKeys) m[k]?.let { merged[k] = it }
                 st.copy(
                     quotes = merged, live = true,
                     status = if (merged.isEmpty()) "Connected, but no prices returned. Check instrument keys." else "LIVE from Upstox",

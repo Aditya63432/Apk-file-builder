@@ -86,4 +86,73 @@ object Upstox {
         }
         list.sortedBy { it.t }
     }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /** Live option chain. [expiry] is YYYY-MM-DD or a keyword such as current_week, next_week, current_month, next_month. */
+    suspend fun optionChain(underKey: String, expiry: String, token: String): OptChain = withContext(Dispatchers.IO) {
+        val body = get("$BASE/v2/option/chain?instrument_key=${enc(underKey)}&expiry_date=$expiry", token)
+        val arr = JSONObject(body).getJSONArray("data")
+        val out = ArrayList<OptStrike>()
+        var exp = ""
+        var spot = 0.0
+        var pcr = 0.0
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (exp.isEmpty()) exp = o.optString("expiry", "")
+            if (spot == 0.0) spot = o.optDouble("underlying_spot_price", 0.0)
+            if (pcr == 0.0) pcr = o.optDouble("pcr", 0.0)
+            val c = o.optJSONObject("call_options")
+            val p = o.optJSONObject("put_options")
+            fun md(x: JSONObject?, f: String) = x?.optJSONObject("market_data")?.optDouble(f, 0.0) ?: 0.0
+            fun gk(x: JSONObject?, f: String) = x?.optJSONObject("option_greeks")?.optDouble(f, 0.0) ?: 0.0
+            out.add(
+                OptStrike(
+                    o.getDouble("strike_price"),
+                    c?.optString("instrument_key", "")?.takeIf { it.isNotBlank() },
+                    p?.optString("instrument_key", "")?.takeIf { it.isNotBlank() },
+                    md(c, "ltp"), md(p, "ltp"), md(c, "ask_price"), md(p, "ask_price"),
+                    gk(c, "delta"), gk(p, "delta"), gk(c, "iv"), gk(p, "iv"),
+                    md(c, "oi"), md(p, "oi"),
+                ),
+            )
+        }
+        OptChain(exp, spot, pcr, out.sortedBy { it.strike })
+    }
+
+    /** Lot size for an underlying's options expiring on [expiry] (YYYY-MM-DD). Returns 0 if unknown. */
+    suspend fun optionLot(underKey: String, expiry: String, token: String): Int = withContext(Dispatchers.IO) {
+        val body = get("$BASE/v2/option/contract?instrument_key=${enc(underKey)}&expiry_date=$expiry", token)
+        val arr = JSONObject(body).getJSONArray("data")
+        if (arr.length() == 0) 0 else arr.getJSONObject(0).optDouble("lot_size", 0.0).toInt()
+    }
+
+    /**
+     * Chain for the nearest expiry that is still at least one day away (expiry-day options decay too fast to paper trade
+     * sensibly). Tries weekly expiries first and falls back to monthly ones, since not every index has weeklies.
+     */
+    suspend fun bestChain(underKey: String, token: String, today: java.time.LocalDate): OptChain? {
+        val tries = listOf("current_week", "next_week", "current_month", "next_month")
+        for (kw in tries) {
+            val ch = try {
+                optionChain(underKey, kw, token)
+            } catch (e: Exception) {
+                if (e.message?.contains("HTTP 401") == true) throw e
+                continue
+            }
+            val exp = try {
+                java.time.LocalDate.parse(ch.expiry.take(10))
+            } catch (e: Exception) {
+                continue
+            }
+            if (!exp.isAfter(today) || ch.strikes.isEmpty()) continue
+            val lot = try {
+                optionLot(underKey, ch.expiry.take(10), token)
+            } catch (e: Exception) {
+                0
+            }
+            return ch.copy(expiry = ch.expiry.take(10), lot = lot)
+        }
+        return null
+    }
 }

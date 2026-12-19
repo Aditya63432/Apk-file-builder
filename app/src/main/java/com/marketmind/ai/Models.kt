@@ -167,3 +167,22 @@ data class ScanItem(
     val grade: String,
     val checks: List<CheckItem>,
 )
+
+/** One strike of the live option chain. Keys are null when the contract does not exist. */
+data class OptStrike(
+    val strike: Double,
+    val callKey: String?, val putKey: String?,
+    val callLtp: Double, val putLtp: Double,
+    val callAsk: Double, val putAsk: Double,
+    val callDelta: Double, val putDelta: Double,
+    val callIv: Double, val putIv: Double,
+    val callOi: Double, val putOi: Double,
+)
+
+data class OptChain(
+    val expiry: String,
+    val spot: Double,
+    val pcr: Double,
+    val strikes: List<OptStrike>,
+    val lot: Int = 0,
+)
