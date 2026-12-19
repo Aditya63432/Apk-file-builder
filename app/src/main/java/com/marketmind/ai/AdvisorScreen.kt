@@ -18,7 +18,7 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
     val disc = vm.discipline()
     val advice = Advisor.build(state, disc, ses)
 
-    LaunchedEffect(Unit) { vm.scanNow() }
+    LaunchedEffect(Unit) { vm.scanNow(); vm.screenNow() }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -121,6 +121,23 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
                     it.tech.reasons.take(3).forEach { r -> Text("• $r", fontSize = 12.sp, color = TextDim) }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { onOpen(it.inst) }) { Text("Open full analysis") }
+                }
+            }
+        }
+
+        val swing = state.screen.filter { it.fresh }.take(5)
+        if (swing.isNotEmpty()) {
+            item {
+                SectionCard("Swing signals", "Fresh daily ${state.settings.smaFast}/${state.settings.smaSlow} SMA crossovers (details in Market > SMA Screener)") {
+                    swing.forEach { r ->
+                        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(r.inst.symbol, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text(if (r.barsSince == 0) "latest bar" else "${r.barsSince}d ago", fontSize = 11.sp, color = TextDim)
+                            Spacer(Modifier.width(8.dp))
+                            Pill(r.signal, if (r.bullish) Green else Red)
+                        }
+                    }
+                    Hint("Crossovers lag price and fail often in sideways markets. Treat them as a prompt to look, not a trade by themselves.")
                 }
             }
         }

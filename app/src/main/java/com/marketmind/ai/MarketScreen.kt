@@ -17,7 +17,7 @@ import java.time.ZonedDateTime
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MarketScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Unit) {
+fun WatchlistPane(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     val ses = remember(state.lastUpdate) { Indicators.session(ZonedDateTime.now(IST)) }
     val disc = vm.discipline()

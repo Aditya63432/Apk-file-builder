@@ -20,6 +20,8 @@ class Store(ctx: Context) {
             maxLosses = sp.getInt("maxLosses", d.maxLosses),
             bgAlerts = sp.getBoolean("bgAlerts", d.bgAlerts),
             setupAlerts = sp.getBoolean("setupAlerts", d.setupAlerts),
+            smaFast = sp.getInt("smaFast", d.smaFast),
+            smaSlow = sp.getInt("smaSlow", d.smaSlow),
         )
     }
 
@@ -34,6 +36,8 @@ class Store(ctx: Context) {
             .putInt("maxLosses", s.maxLosses)
             .putBoolean("bgAlerts", s.bgAlerts)
             .putBoolean("setupAlerts", s.setupAlerts)
+            .putInt("smaFast", s.smaFast)
+            .putInt("smaSlow", s.smaSlow)
             .apply()
     }
 

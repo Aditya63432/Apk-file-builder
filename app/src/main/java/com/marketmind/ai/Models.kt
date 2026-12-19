@@ -18,6 +18,8 @@ data class Settings(
     val maxLosses: Int = 3,
     val bgAlerts: Boolean = false,
     val setupAlerts: Boolean = true,
+    val smaFast: Int = 6,
+    val smaSlow: Int = 30,
 )
 
 data class JournalEntry(

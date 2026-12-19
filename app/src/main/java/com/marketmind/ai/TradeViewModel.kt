@@ -32,6 +32,9 @@ data class UiState(
     val scan: List<ScanItem> = emptyList(),
     val scanTime: String = "",
     val scanning: Boolean = false,
+    val screen: List<CrossResult> = emptyList(),
+    val screenTime: String = "",
+    val screening: Boolean = false,
     val pivots: Pivots? = null,
     val news: List<NewsItem> = emptyList(),
     val newsLoading: Boolean = false,
@@ -84,6 +87,13 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                 delay(60_000)
             }
         }
+        viewModelScope.launch {
+            delay(6_000)
+            while (true) {
+                runScreen()
+                delay(1_800_000)
+            }
+        }
         refreshNews()
         applyBackground()
     }
@@ -93,6 +103,58 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         if (now.dayOfWeek.value >= 6) return false
         val m = now.hour * 60 + now.minute
         return m >= 9 * 60 + 15 && m < 15 * 60 + 30
+    }
+
+    private var screeningNow = false
+    private var lastScreenMs = 0L
+
+    fun screenNow(force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - lastScreenMs < 300_000) return
+        viewModelScope.launch { runScreen() }
+    }
+
+    /** Daily fast/slow SMA crossover screen over the indices and watchlist. */
+    private suspend fun runScreen() {
+        if (screeningNow) return
+        screeningNow = true
+        _state.update { it.copy(screening = true) }
+        try {
+            val s = _state.value
+            val demo = s.settings.token.isBlank()
+            val today = LocalDate.now(IST)
+            val res = Screener.screen(INDICES + s.watchlist, s.settings.smaFast, s.settings.smaSlow, 3, false) { inst ->
+                try {
+                    if (demo) demoDaily(inst) else {
+                        val r = Upstox.daily(inst.key, s.settings.token, today.minusDays(420), today)
+                        delay(250)
+                        r
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            val now = ZonedDateTime.now(IST)
+            lastScreenMs = System.currentTimeMillis()
+            _state.update { it.copy(screen = res, screenTime = "%02d:%02d".format(now.hour, now.minute)) }
+        } finally {
+            screeningNow = false
+            _state.update { it.copy(screening = false) }
+        }
+    }
+
+    private fun demoDaily(i: Instrument): List<Candle> {
+        val n = 300
+        val r = Random(i.key.hashCode().toLong())
+        var p = baseFor(i)
+        var drift = 0.0
+        val day = 86_400_000L
+        val now = System.currentTimeMillis()
+        return (0 until n).map { k ->
+            if (k % 40 == 0) drift = (r.nextGaussian()) * 0.0015
+            val o = p
+            p *= 1 + drift + r.nextGaussian() * 0.011
+            Candle(now - (n - k + 1) * day, o, maxOf(o, p) * 1.003, minOf(o, p) * 0.997, p, 100000.0)
+        }
     }
 
     private var scanning = false

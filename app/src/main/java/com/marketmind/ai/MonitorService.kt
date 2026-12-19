@@ -95,6 +95,7 @@ class MonitorService : Service() {
         checkPriceAlerts(alerts, quotes)
         checkPositions(positions, quotes)
         if (st.setupAlerts && n % 4 == 0) scanSetups(st, quotes, instruments, now)
+        if (st.setupAlerts && n % 240 == 0) smaAlerts(st, instruments)
     }
 
     private fun checkPriceAlerts(alerts: List<PriceAlert>, quotes: Map<String, Quote>) {
@@ -128,6 +129,34 @@ class MonitorService : Service() {
                 hitTarget -> once("target", "TARGET HIT: ${p.symbol}", "Price %.2f reached your target %.2f. Book profit or trail the stop.".format(ltp, p.target))
                 r >= 1.0 -> once("1r", "${p.symbol} is +1R", "Consider booking half and moving the stop to breakeven (%.2f).".format(p.entry))
             }
+        }
+    }
+
+    /** Hourly check for a fresh daily SMA crossover. Each crossover is announced once. */
+    private suspend fun smaAlerts(st: Settings, instruments: List<Instrument>) {
+        val today = java.time.LocalDate.now(IST)
+        val res = Screener.screen(instruments.filter { !it.isIndex }, st.smaFast, st.smaSlow, 1, false) { inst ->
+            try {
+                val r = Upstox.daily(inst.key, st.token, today.minusDays(420), today)
+                delay(250)
+                r
+            } catch (e: Exception) {
+                null
+            }
+        }
+        val done = store.notified()
+        for (r in res) {
+            if (!r.fresh) continue
+            val k = "sma:${r.inst.key}:${r.crossDate}:${r.bullish}"
+            if (k in done) continue
+            val dir = if (r.bullish) "above" else "below"
+            val sent = Notifier.alert(
+                this,
+                "${r.signal}: ${r.inst.symbol}",
+                "${st.smaFast}-day SMA crossed $dir the ${st.smaSlow}-day SMA. Close %.2f".format(r.close),
+                "The ${st.smaFast}-day SMA crossed $dir the ${st.smaSlow}-day SMA (${r.crossDate}). Close %.2f.\nCrossovers lag and often fail in sideways markets. Check the chart in the app, then decide and place any order yourself. Not investment advice.".format(r.close),
+            )
+            if (sent) store.markNotified(k)
         }
     }
 
