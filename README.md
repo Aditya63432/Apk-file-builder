@@ -1,15 +1,40 @@
-# MarketMind AI — Testing APK
+# Market Mind AI
 
-Android-first prototype for market behaviour exploration and simulated paper trading.
+Android (Kotlin + Jetpack Compose) trading-style app: watchlist with live sparklines, charts,
+virtual portfolio, paper orders, and explainable AI signals (SMA crossover, RSI, momentum).
 
-## Build
-GitHub Actions builds a debug APK on every push to `main`. Open the **Actions** tab, select **Build MarketMind AI APK**, and download the `MarketMindAI-testing-APK` artifact from a successful run.
+> **Important:** prices are simulated and orders are paper trades with virtual ₹10,00,000.
+> To trade real money you must integrate a SEBI-registered broker API (Zerodha Kite Connect,
+> Upstox, Angel One SmartAPI, ...) and meet the broker/exchange compliance requirements.
+> Signals are educational, not investment advice.
 
-## Current testing scope
-- Dark fintech dashboard and NIFTY 50 / BANK NIFTY / SENSEX demo selector.
-- Simulated index movements and illustrative indicator values.
-- ₹5,00,000 virtual wallet with basic long/short paper position open/close.
-- No broker connectivity and no real orders.
+## Get the APK (no local Android Studio needed)
 
-## Important limitations
-This is an initial UI/paper-trading prototype. It does not provide live NSE/BSE quotes, verified forecasting, a full options simulator, historical charts, or production-grade order/risk management. All displayed market values and signals are simulated or illustrative.
+1. Push this folder to a GitHub repo (see below).
+2. Open the repo's **Actions** tab, run **Release APK** (or push a tag such as `v1.0.0`).
+3. Download `MarketMindAI.apk` from the workflow artifacts or the GitHub Release.
+4. Copy to your phone and install (allow "install unknown apps").
+
+## Push to GitHub
+
+```bash
+cd market-mind-ai
+git init && git add . && git commit -m "Market Mind AI"
+git branch -M main
+git remote add origin https://github.com/<you>/market-mind-ai.git
+git push -u origin main
+```
+
+## Build locally
+
+Needs JDK 17, Android SDK (platform 35) and Gradle 8.10+:
+
+```bash
+gradle :app:assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Roadmap to a live product
+
+- Real market data feed (broker WebSocket) in `MarketViewModel.tick()`
+- Broker order API in `buy()` / `sell()`, login + TOTP
+- Own release keystore + Play Store listing, privacy policy, SEBI/RBI disclosures
