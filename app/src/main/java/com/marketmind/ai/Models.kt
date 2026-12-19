@@ -16,6 +16,8 @@ data class Settings(
     val rr: Double = 2.0,
     val maxTrades: Int = 5,
     val maxLosses: Int = 3,
+    val bgAlerts: Boolean = false,
+    val setupAlerts: Boolean = true,
 )
 
 data class JournalEntry(

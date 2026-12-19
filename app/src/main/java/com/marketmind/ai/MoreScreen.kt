@@ -1,6 +1,14 @@
 package com.marketmind.ai
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -100,6 +108,16 @@ fun NewsPane(state: UiState, vm: TradeViewModel) {
 @Composable
 fun SettingsPane(state: UiState, vm: TradeViewModel) {
     val s = state.settings
+    val ctx = LocalContext.current
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.saveSettings(s.copy(bgAlerts = true))
+        else vm.toast("Notification permission denied. Allow it in Android settings to get alerts.")
+    }
+    fun enableBackground() {
+        val needs = Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needs) permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.saveSettings(s.copy(bgAlerts = true))
+    }
     var token by remember { mutableStateOf(s.token) }
     var capital by remember { mutableStateOf(s.capital.toString()) }
     var risk by remember { mutableStateOf(s.riskPct.toString()) }
@@ -132,7 +150,7 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     vm.saveSettings(
-                        Settings(
+                        s.copy(
                             token = token,
                             capital = capital.num()?.takeIf { it > 0 } ?: s.capital,
                             riskPct = risk.num()?.takeIf { it > 0 } ?: s.riskPct,
@@ -144,6 +162,42 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                     )
                 }) { Text("Save") }
                 Hint("The rules are advisory warnings. Only you can stop yourself from taking another trade.")
+            }
+        }
+        item {
+            SectionCard("Background alerts", "Get notified even when the app is closed") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Watch the market for me", fontWeight = FontWeight.SemiBold)
+                        Text("Price alerts, stop-loss, +1R and target alerts for tracked trades", fontSize = 12.sp, color = TextDim)
+                    }
+                    Switch(
+                        checked = s.bgAlerts,
+                        onCheckedChange = { on -> if (on) enableBackground() else vm.saveSettings(s.copy(bgAlerts = false)) },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Alert me to A-grade setups", fontWeight = FontWeight.SemiBold)
+                        Text("Scans your watchlist every minute from 9:30 to 15:00 and sends entry, stop, target and size", fontSize = 12.sp, color = TextDim)
+                    }
+                    Switch(checked = s.setupAlerts, onCheckedChange = { vm.saveSettings(s.copy(setupAlerts = it)) })
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.sendTestNotification() }) { Text("Send test alert") }
+                    OutlinedButton(onClick = {
+                        try {
+                            ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (e: Exception) {
+                            vm.toast("Open Android Settings > Apps > Market Mind AI > Battery > Unrestricted")
+                        }
+                    }) { Text("Battery settings") }
+                }
+                Spacer(Modifier.height(6.dp))
+                Hint("For reliable alerts set the app's battery use to Unrestricted. On Xiaomi, Oppo, Vivo, Realme and Samsung phones also allow auto-start and remove the app from any sleeping or battery-saver list. Android may still pause apps in deep sleep, and alerts need an internet connection and a valid Upstox token.")
+                Hint("Alerts only tell you to look. They never place orders. You decide and trade in your broker app.")
             }
         }
         item {

@@ -278,5 +278,26 @@ object Analysis {
         return Sim(hitT / n, hitS / n, (runs - hitT - hitS) / n, sumR / n)
     }
 
+    /** Discipline status from today's journal and your rules. Advisory only. */
+    fun discipline(journal: List<JournalEntry>, s: Settings): Discipline {
+        val today = java.time.LocalDate.now(IST)
+        val list = journal
+            .filter { java.time.Instant.ofEpochMilli(it.time).atZone(IST).toLocalDate() == today }
+            .sortedByDescending { it.time }
+        var streak = 0
+        for (t in list) {
+            if (t.pnl < 0) streak++ else break
+        }
+        val pnl = list.sumOf { it.pnl }
+        val limit = s.capital * s.dailyLossPct / 100
+        val reason = when {
+            pnl <= -limit -> "Daily loss limit reached. Stop trading for today."
+            streak >= s.maxLosses -> "$streak losses in a row. Take a break before the next trade."
+            list.size >= s.maxTrades -> "You have taken ${list.size} trades today (your max is ${s.maxTrades})."
+            else -> null
+        }
+        return Discipline(list.size, s.maxTrades, streak, s.maxLosses, pnl, limit, reason != null, reason)
+    }
+
     fun scenarioMoves(): List<Double> = listOf(-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0)
 }

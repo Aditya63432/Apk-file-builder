@@ -74,6 +74,19 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshNews()
+        applyBackground()
+    }
+
+    fun applyBackground() {
+        val ctx = getApplication<Application>()
+        if (_state.value.settings.bgAlerts) MonitorService.start(ctx) else MonitorService.stop(ctx)
+    }
+
+    fun sendTestNotification() {
+        val ctx = getApplication<Application>()
+        Notifier.createChannels(ctx)
+        val ok = Notifier.alert(ctx, "Test alert from Market Mind AI", "If you can see this, trade alerts will reach you.")
+        toast(if (ok) "Test notification sent" else "Notifications are blocked. Allow them in Android settings.")
     }
 
     fun allInstruments(): List<Instrument> = INDICES + _state.value.watchlist
@@ -227,6 +240,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSettings(s: Settings) {
         store.saveSettings(s)
         _state.update { it.copy(settings = s, toast = "Settings saved") }
+        applyBackground()
         viewModelScope.launch { pollQuotes(); refreshCandlesNow(); refreshLevelsNow() }
     }
 
@@ -259,23 +273,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
     fun todayPnl(): Double = _state.value.journal.filter { isToday(it.time) }.sumOf { it.pnl }
 
     /** Trading-discipline status from today's journal entries and your rules. Advisory only. */
-    fun discipline(): Discipline {
-        val s = _state.value
-        val today = s.journal.filter { isToday(it.time) }.sortedByDescending { it.time }
-        var streak = 0
-        for (t in today) {
-            if (t.pnl < 0) streak++ else break
-        }
-        val pnl = today.sumOf { it.pnl }
-        val limit = s.settings.capital * s.settings.dailyLossPct / 100
-        val reason = when {
-            pnl <= -limit -> "Daily loss limit reached. Stop trading for today."
-            streak >= s.settings.maxLosses -> "$streak losses in a row. Take a break before the next trade."
-            today.size >= s.settings.maxTrades -> "You have taken ${today.size} trades today (your max is ${s.settings.maxTrades})."
-            else -> null
-        }
-        return Discipline(today.size, s.settings.maxTrades, streak, s.settings.maxLosses, pnl, limit, reason != null, reason)
-    }
+    fun discipline(): Discipline = Analysis.discipline(_state.value.journal, _state.value.settings)
 
     // ---------------- positions ----------------
     fun openPosition(inst: Instrument, long: Boolean, qty: Int, entry: Double, stop: Double, target: Double) {

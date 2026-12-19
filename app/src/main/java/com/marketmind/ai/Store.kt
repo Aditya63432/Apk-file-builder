@@ -18,6 +18,8 @@ class Store(ctx: Context) {
             rr = sp.getFloat("rr", d.rr.toFloat()).toDouble(),
             maxTrades = sp.getInt("maxTrades", d.maxTrades),
             maxLosses = sp.getInt("maxLosses", d.maxLosses),
+            bgAlerts = sp.getBoolean("bgAlerts", d.bgAlerts),
+            setupAlerts = sp.getBoolean("setupAlerts", d.setupAlerts),
         )
     }
 
@@ -30,7 +32,19 @@ class Store(ctx: Context) {
             .putFloat("rr", s.rr.toFloat())
             .putInt("maxTrades", s.maxTrades)
             .putInt("maxLosses", s.maxLosses)
+            .putBoolean("bgAlerts", s.bgAlerts)
+            .putBoolean("setupAlerts", s.setupAlerts)
             .apply()
+    }
+
+    /** Keys of background notifications already sent, so each one fires only once. */
+    fun notified(): Set<String> = HashSet(sp.getStringSet("notified", emptySet()) ?: emptySet())
+
+    fun markNotified(key: String) {
+        val set = HashSet(sp.getStringSet("notified", emptySet()) ?: emptySet())
+        set.add(key)
+        val trimmed = if (set.size > 300) set.toList().takeLast(200).toSet() else set
+        sp.edit().putStringSet("notified", trimmed).apply()
     }
 
     fun loadWatchlist(): List<Instrument> {

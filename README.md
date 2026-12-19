@@ -7,7 +7,10 @@ Decision-support app for **intraday NSE stocks and Nifty / Bank Nifty options**.
 - **Analyze:** candlestick chart (1m/5m/15m) with volume, EMA 9/21, VWAP, pivots; signal meter with reasons; multi-timeframe trend; market regime (trending vs choppy) and volatility; RSI, MACD, Bollinger, Supertrend; candlestick patterns; previous-day pivots, CPR and gap; auto trade plan (entry, stop, T1, T2, room to next level, trailing rule); 8-point pre-trade checklist with an A/B/C grade; Monte Carlo what-if.
 - **Options:** Black-Scholes pricing, Greeks, implied volatility from your premium, breakeven and chance of profit, strike ladder, what-if grid with time decay and IV change, lot sizing from your stop.
 - **Trades:** open positions with live P&L, R-multiple, stop/+1R/target alerts and breakeven button; journal with emotion tags, equity curve, expectancy, profit factor, drawdown, average R; position-size calculator.
-- **More:** price alerts, news headlines, settings (capital, risk %, daily loss, max trades, loss-streak limit, Upstox token).
+- **More:** price alerts, news headlines, settings (capital, risk %, daily loss, max trades, loss-streak limit, Upstox token) and **background alerts**.
+
+## Background alerts
+Turn on More > Settings > "Watch the market for me". A foreground service (persistent notification) polls Upstox every 15 s during market hours and sends phone notifications for price alerts, stop / +1R / target of tracked trades, and A-grade setups (scanned every minute, 9:30 to 15:00 IST, respecting your daily rules, 45-minute cooldown per stock). It restarts after reboot. Set battery use to Unrestricted for reliability. It never places orders.
 
 Without an Upstox token the app runs in **demo mode** with simulated prices.
 
