@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Tune
@@ -48,6 +49,7 @@ fun MarketMindApp(vm: TradeViewModel = viewModel()) {
     }
 
     val tabs = listOf(
+        NavTab("Advisor", Icons.Rounded.Lightbulb),
         NavTab("Market", Icons.Rounded.Home),
         NavTab("Analyze", Icons.Rounded.ShowChart),
         NavTab("Options", Icons.Rounded.Tune),
@@ -79,14 +81,15 @@ fun MarketMindApp(vm: TradeViewModel = viewModel()) {
     ) { pad ->
         Box(Modifier.padding(pad)) {
             when (tab) {
-                0 -> MarketScreen(state, vm, onOpen = { vm.select(it); tab = 1 })
-                1 -> AnalyzeScreen(
+                0 -> AdvisorScreen(state, vm, onOpen = { vm.select(it); tab = 2 })
+                1 -> MarketScreen(state, vm, onOpen = { vm.select(it); tab = 2 })
+                2 -> AnalyzeScreen(
                     state, vm,
-                    onToRisk = { vm.setPrefill(it); tradesSub = 2; tab = 3 },
-                    onTracked = { tradesSub = 0; tab = 3 },
+                    onToRisk = { vm.setPrefill(it); tradesSub = 2; tab = 4 },
+                    onTracked = { tradesSub = 0; tab = 4 },
                 )
-                2 -> OptionsScreen(state, vm)
-                3 -> TradesScreen(state, vm, sub = tradesSub, onSub = { tradesSub = it })
+                3 -> OptionsScreen(state, vm)
+                4 -> TradesScreen(state, vm, sub = tradesSub, onSub = { tradesSub = it })
                 else -> MoreScreen(state, vm)
             }
         }

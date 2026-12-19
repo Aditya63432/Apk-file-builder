@@ -3,6 +3,7 @@
 Decision-support app for **intraday NSE stocks and Nifty / Bank Nifty options**. Read-only: it never places orders.
 
 ## Tabs
+- **Advisor:** one plain-language game plan. Scans the indices and your watchlist, then says what to do right now (stand down / wait / no clear edge / selective), your next steps, up to 3 setups to review (entry, stop, targets, size), guidance for each open trade (hold, trail, book half, exit), an options idea matching the index bias, and cautions (volatility, choppy market, news tone, losing streak). Rule-based, not a prediction.
 - **Market:** live prices (Upstox API, every 5 s), trading-session guide for the IST day, discipline dashboard (P&L, trades, loss streak), watchlist.
 - **Analyze:** candlestick chart (1m/5m/15m) with volume, EMA 9/21, VWAP, pivots; signal meter with reasons; multi-timeframe trend; market regime (trending vs choppy) and volatility; RSI, MACD, Bollinger, Supertrend; candlestick patterns; previous-day pivots, CPR and gap; auto trade plan (entry, stop, T1, T2, room to next level, trailing rule); 8-point pre-trade checklist with an A/B/C grade; Monte Carlo what-if.
 - **Options:** Black-Scholes pricing, Greeks, implied volatility from your premium, breakeven and chance of profit, strike ladder, what-if grid with time decay and IV change, lot sizing from your stop.

@@ -152,3 +152,15 @@ val DEFAULT_WATCHLIST = listOf(
     Instrument("LT", "Larsen & Toubro", "NSE_EQ|INE018A01030"),
     Instrument("AXISBANK", "Axis Bank", "NSE_EQ|INE238A01034"),
 )
+
+/** One instrument's result from the watchlist scan. */
+data class ScanItem(
+    val inst: Instrument,
+    val tech: Tech,
+    val plan: TradePlan,
+    val long: Boolean,
+    val qty: Int,
+    val risk: Double,
+    val grade: String,
+    val checks: List<CheckItem>,
+)

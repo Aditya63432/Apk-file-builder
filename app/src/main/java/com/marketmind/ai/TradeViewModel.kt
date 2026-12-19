@@ -29,6 +29,9 @@ data class UiState(
     val selected: Instrument = INDICES[0],
     val candles: List<Candle> = emptyList(),
     val tech: Tech? = null,
+    val scan: List<ScanItem> = emptyList(),
+    val scanTime: String = "",
+    val scanning: Boolean = false,
     val pivots: Pivots? = null,
     val news: List<NewsItem> = emptyList(),
     val newsLoading: Boolean = false,
@@ -73,8 +76,69 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                 delay(600_000)
             }
         }
+        viewModelScope.launch {
+            delay(3_000)
+            while (true) {
+                val s = _state.value.settings
+                if (s.token.isBlank() || marketOpenNow()) runScan()
+                delay(60_000)
+            }
+        }
         refreshNews()
         applyBackground()
+    }
+
+    private fun marketOpenNow(): Boolean {
+        val now = ZonedDateTime.now(IST)
+        if (now.dayOfWeek.value >= 6) return false
+        val m = now.hour * 60 + now.minute
+        return m >= 9 * 60 + 15 && m < 15 * 60 + 30
+    }
+
+    private var scanning = false
+    private var lastScanMs = 0L
+
+    fun scanNow(force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - lastScanMs < 30_000) return
+        viewModelScope.launch { runScan() }
+    }
+
+    /** Analyses the indices and every watchlist stock so the Advisor tab can rank them. */
+    private suspend fun runScan() {
+        if (scanning) return
+        scanning = true
+        _state.update { it.copy(scanning = true) }
+        try {
+            val s = _state.value
+            val ses = Indicators.session(ZonedDateTime.now(IST))
+            val disc = Analysis.discipline(s.journal, s.settings)
+            val out = ArrayList<ScanItem>()
+            for (inst in INDICES + s.watchlist) {
+                val candles = try {
+                    if (s.settings.token.isBlank()) demoCandles(inst) else Upstox.intraday(inst.key, s.settings.token)
+                } catch (e: Exception) {
+                    delay(200)
+                    continue
+                }
+                val tech = Analysis.analyze(candles)
+                if (tech != null) {
+                    val ltp = _state.value.quotes[inst.key]?.ltp ?: tech.last
+                    val long = tech.score >= 0
+                    val plan = Analysis.buildPlan(tech, candles, ltp, long, s.settings.rr, null)
+                    val risk = Analysis.plan(s.settings.capital, s.settings.riskPct, ltp, plan.stop, s.settings.rr, long)
+                    val checks = Analysis.checklist(tech, plan, if (inst.isIndex) 1 else risk.qty, ses, disc)
+                    val (grade, _) = Analysis.grade(checks)
+                    out.add(ScanItem(inst, tech, plan, long, risk.qty, risk.riskAmount, grade, checks))
+                }
+                if (s.settings.token.isNotBlank()) delay(250)
+            }
+            val now = ZonedDateTime.now(IST)
+            lastScanMs = System.currentTimeMillis()
+            _state.update { it.copy(scan = out, scanTime = "%02d:%02d".format(now.hour, now.minute)) }
+        } finally {
+            scanning = false
+            _state.update { it.copy(scanning = false) }
+        }
     }
 
     fun applyBackground() {
