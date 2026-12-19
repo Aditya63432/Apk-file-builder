@@ -1,40 +1,24 @@
-# Market Mind AI
+# Market Mind AI: personal intraday trading assistant (Android)
 
-Android (Kotlin + Jetpack Compose) trading-style app: watchlist with live sparklines, charts,
-virtual portfolio, paper orders, and explainable AI signals (SMA crossover, RSI, momentum).
+Decision-support app for **intraday NSE stocks and Nifty / Bank Nifty options**. Read-only: it never places orders.
 
-> **Important:** prices are simulated and orders are paper trades with virtual ₹10,00,000.
-> To trade real money you must integrate a SEBI-registered broker API (Zerodha Kite Connect,
-> Upstox, Angel One SmartAPI, ...) and meet the broker/exchange compliance requirements.
-> Signals are educational, not investment advice.
+## Features
+- **Market:** live LTP for Nifty 50, Bank Nifty and your watchlist (Upstox API, polled every 5 s). Daily-loss-limit warning.
+- **Analyze:** 1-minute chart with VWAP, EMA 9/21, RSI, opening-range breakout, plus a plain-English reason list and cautions. LONG BIAS / SHORT BIAS / WAIT signal.
+- **Scenario check:** 3000-run Monte Carlo from today's volatility: chance of hitting target vs stop, average result in R.
+- **Risk:** position size from your capital and risk %, target, reward, margin warnings. Stock mode and option-buying mode (lots, delta-based what-if table).
+- **Journal:** log closed trades with your emotion; win rate, profit factor and "your worst results come when you feel X" pattern.
+- **More:** price alerts (while the app is open), market news headlines with a rough tone tag, settings.
 
-## Get the APK (no local Android Studio needed)
+Without an Upstox token the app runs in **demo mode** with simulated prices.
 
-1. Push this folder to a GitHub repo (see below).
-2. Open the repo's **Actions** tab, run **Release APK** (or push a tag such as `v1.0.0`).
-3. Download `MarketMindAI.apk` from the workflow artifacts or the GitHub Release.
-4. Copy to your phone and install (allow "install unknown apps").
+## Setup
+1. Install the APK from the repo's Releases page.
+2. In the app: More > Settings. Paste your Upstox token (read-only Analytics Token or the daily access token), set capital, risk %, daily loss limit.
+3. Verify the instrument keys of watchlist stocks (`NSE_EQ|<ISIN>`); add your own with "+ Add stock".
 
-## Push to GitHub
+## Build
+GitHub Actions (`.github/workflows/build-apk.yml`) builds `MarketMindAI.apk` on every push to `main` and publishes it as a GitHub Release.
 
-```bash
-cd market-mind-ai
-git init && git add . && git commit -m "Market Mind AI"
-git branch -M main
-git remote add origin https://github.com/<you>/market-mind-ai.git
-git push -u origin main
-```
-
-## Build locally
-
-Needs JDK 17, Android SDK (platform 35) and Gradle 8.10+:
-
-```bash
-gradle :app:assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
-```
-
-## Roadmap to a live product
-
-- Real market data feed (broker WebSocket) in `MarketViewModel.tick()`
-- Broker order API in `buy()` / `sell()`, login + TOTP
-- Own release keystore + Play Store listing, privacy policy, SEBI/RBI disclosures
+## Limits
+Signals are rule-based maths on recent prices, not predictions or advice. No live option chain yet, no background alerts, no order placement. Trading can lose money quickly.
