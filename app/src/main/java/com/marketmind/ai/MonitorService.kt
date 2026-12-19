@@ -20,8 +20,8 @@ import java.time.ZonedDateTime
 import kotlin.math.abs
 
 /**
- * Foreground service that watches the market while the app is closed and posts notifications.
- * It is read-only: it never places orders.
+ * Foreground service that watches the market while the app is closed. It posts notifications and, if turned on,
+ * runs the virtual-money paper trader. It is read-only: it never places a real order.
  */
 class MonitorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -63,7 +63,7 @@ class MonitorService : Service() {
         var n = 0
         while (true) {
             val st = store.loadSettings()
-            if (!st.bgAlerts) {
+            if (!st.bgAlerts && !st.paperAuto) {
                 stopSelf()
                 return
             }
@@ -75,7 +75,7 @@ class MonitorService : Service() {
                 else -> {
                     try {
                         cycle(st, now, n)
-                        Notifier.updateMonitor(this, "Watching the market. Last check $clock")
+                        Notifier.updateMonitor(this, if (st.paperAuto) "Watching and paper trading. Last check $clock" else "Watching the market. Last check $clock")
                     } catch (e: Exception) {
                         Notifier.updateMonitor(this, "Connection problem at $clock: ${e.message?.take(60) ?: "unknown"}")
                     }
@@ -90,11 +90,33 @@ class MonitorService : Service() {
         val instruments = INDICES + store.loadWatchlist()
         val positions = store.loadPositions()
         val alerts = store.loadAlerts().filter { !it.triggered }
-        val keys = (instruments.map { it.key } + positions.map { it.key } + alerts.map { it.key }).distinct()
+        val paperPos = if (st.paperAuto) store.loadPaper(st.capital).positions else emptyList()
+        val keys = (instruments.map { it.key } + positions.map { it.key } + alerts.map { it.key } + paperPos.map { it.key }).distinct()
         val quotes = Upstox.ltp(keys, st.token)
         checkPriceAlerts(alerts, quotes)
         checkPositions(positions, quotes)
-        if (st.setupAlerts && n % 4 == 0) scanSetups(st, quotes, instruments, now)
+
+        val m = now.hour * 60 + now.minute
+        val alertWindow = st.setupAlerts && m >= 9 * 60 + 30 && m < 15 * 60
+        val paperWindow = st.paperAuto && m >= 9 * 60 + 30 && m < 15 * 60 + 15
+        var scan: List<ScanItem>? = null
+        if (n % 4 == 0 && (alertWindow || paperWindow)) {
+            val ses = Indicators.session(now)
+            val found = scanAll(st, quotes, instruments, ses)
+            scan = found
+            if (alertWindow) alertSetups(st, found)
+        }
+
+        if (st.paperAuto) {
+            var events: List<String> = emptyList()
+            store.updatePaper(st.capital) { b ->
+                val r = PaperEngine.step(b, st, quotes, scan, now)
+                events = r.events
+                r.book
+            }
+            events.forEach { Notifier.alert(this, "Paper trade", it) }
+        }
+
         if (st.setupAlerts && n % 240 == 0) smaAlerts(st, instruments)
     }
 
@@ -160,12 +182,10 @@ class MonitorService : Service() {
         }
     }
 
-    private suspend fun scanSetups(st: Settings, quotes: Map<String, Quote>, instruments: List<Instrument>, now: ZonedDateTime) {
-        val m = now.hour * 60 + now.minute
-        if (m < 9 * 60 + 30 || m >= 15 * 60) return // skip the opening 15 minutes and the close
-        val ses = Indicators.session(now)
-        val disc = Analysis.discipline(store.loadJournal(), st)
-        if (disc.blocked) return
+    /** Analyses every instrument once, so both the setup alerts and the paper trader use the same result. */
+    private suspend fun scanAll(st: Settings, quotes: Map<String, Quote>, instruments: List<Instrument>, ses: Session): List<ScanItem> {
+        val neutral = Discipline(0, st.maxTrades, 0, st.maxLosses, 0.0, st.capital * st.dailyLossPct / 100, false, null)
+        val out = ArrayList<ScanItem>()
         for (inst in instruments) {
             val ltp = quotes[inst.key]?.ltp ?: continue
             val candles = try {
@@ -175,24 +195,33 @@ class MonitorService : Service() {
             }
             delay(250)
             val tech = Analysis.analyze(candles) ?: continue
-            if (tech.signal == "WAIT" || abs(tech.score) < 50) continue
-            val long = tech.signal == "LONG BIAS"
+            val long = tech.score >= 0
             val plan = Analysis.buildPlan(tech, candles, ltp, long, st.rr, null)
             val risk = Analysis.plan(st.capital, st.riskPct, ltp, plan.stop, st.rr, long)
-            val checks = Analysis.checklist(tech, plan, if (inst.isIndex) 1 else risk.qty, ses, disc)
+            val checks = Analysis.checklist(tech, plan, if (inst.isIndex) 1 else risk.qty, ses, neutral)
             val (grade, _) = Analysis.grade(checks)
-            if (grade != "A") continue
-            val key = "${inst.key}:$long"
+            out.add(ScanItem(inst, tech, plan, long, risk.qty, risk.riskAmount, grade, checks))
+        }
+        return out
+    }
+
+    private fun alertSetups(st: Settings, scan: List<ScanItem>) {
+        val disc = Analysis.discipline(store.loadJournal(), st)
+        if (disc.blocked) return
+        for (item in scan) {
+            val tech = item.tech
+            if (tech.signal == "WAIT" || abs(tech.score) < 50 || item.grade != "A") continue
+            val key = "${item.inst.key}:${item.long}"
             val nowMs = System.currentTimeMillis()
             if (nowMs - (lastSetup[key] ?: 0L) < 45 * 60_000L) continue
-            val side = if (long) "LONG" else "SHORT"
-            val sizeText = if (inst.isIndex) "Trade it via options: size it in the Options tab." else "Qty ${risk.qty}, max loss ${money(risk.riskAmount)}."
+            val side = if (item.long) "LONG" else "SHORT"
+            val sizeText = if (item.inst.isIndex) "Trade it via options: size it in the Options tab." else "Qty ${item.qty}, max loss ${money(item.risk)}."
             val sent = Notifier.alert(
                 this,
-                "$side setup: ${inst.symbol} (Grade A)",
-                "Entry ~%.2f  Stop %.2f  Target %.2f".format(plan.entry, plan.stop, plan.t2),
+                "$side setup: ${item.inst.symbol} (Grade A)",
+                "Entry ~%.2f  Stop %.2f  Target %.2f".format(item.plan.entry, item.plan.stop, item.plan.t2),
                 "Entry ~%.2f, stop %.2f, target 1 %.2f, target 2 %.2f.\n%s\nWhy: %s\nOpen the app to review the chart and checklist. Place any order yourself in your broker app. Not investment advice."
-                    .format(plan.entry, plan.stop, plan.t1, plan.t2, sizeText, tech.reasons.take(3).joinToString("; ")),
+                    .format(item.plan.entry, item.plan.stop, item.plan.t1, item.plan.t2, sizeText, tech.reasons.take(3).joinToString("; ")),
             )
             if (sent) lastSetup[key] = nowMs
         }
@@ -216,8 +245,8 @@ class MonitorService : Service() {
 /** Restarts monitoring after the phone reboots, if the user had it turned on. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED && Store(context).loadSettings().bgAlerts) {
-            MonitorService.start(context)
-        }
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val s = Store(context).loadSettings()
+        if (s.bgAlerts || s.paperAuto) MonitorService.start(context)
     }
 }

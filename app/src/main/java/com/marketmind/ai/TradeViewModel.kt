@@ -35,6 +35,7 @@ data class UiState(
     val screen: List<CrossResult> = emptyList(),
     val screenTime: String = "",
     val screening: Boolean = false,
+    val paper: PaperBook = PaperBook(100000.0),
     val pivots: Pivots? = null,
     val news: List<NewsItem> = emptyList(),
     val newsLoading: Boolean = false,
@@ -56,6 +57,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             journal = store.loadJournal(),
             alerts = store.loadAlerts(),
             positions = store.loadPositions(),
+            paper = store.loadPaper(store.loadSettings().capital),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -64,6 +66,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             while (true) {
                 pollQuotes()
+                refreshPaper()
                 delay(5_000)
             }
         }
@@ -205,7 +208,33 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyBackground() {
         val ctx = getApplication<Application>()
-        if (_state.value.settings.bgAlerts) MonitorService.start(ctx) else MonitorService.stop(ctx)
+        val st = _state.value.settings
+        if (st.bgAlerts || st.paperAuto) MonitorService.start(ctx) else MonitorService.stop(ctx)
+    }
+
+    // ---------------- paper trading ----------------
+    fun refreshPaper() {
+        val cap = _state.value.settings.capital
+        val b = store.loadPaper(cap)
+        if (b != _state.value.paper) _state.update { it.copy(paper = b) }
+    }
+
+    fun resetPaper() {
+        val cap = _state.value.settings.capital
+        store.savePaper(PaperBook(cap))
+        _state.update { it.copy(paper = PaperBook(cap), toast = "Paper account reset to ${money(cap)}") }
+    }
+
+    fun closePaperNow(id: Long) {
+        val s = _state.value
+        val pos = s.paper.positions.firstOrNull { it.id == id } ?: return
+        val ltp = s.quotes[pos.key]?.ltp
+        if (ltp == null) {
+            toast("No live price for ${pos.symbol} right now")
+            return
+        }
+        val nb = store.updatePaper(s.settings.capital) { PaperEngine.closeManual(it, id, ltp, ZonedDateTime.now(IST)) }
+        _state.update { it.copy(paper = nb) }
     }
 
     fun sendTestNotification() {

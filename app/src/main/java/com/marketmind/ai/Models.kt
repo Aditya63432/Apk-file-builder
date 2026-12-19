@@ -20,6 +20,7 @@ data class Settings(
     val setupAlerts: Boolean = true,
     val smaFast: Int = 6,
     val smaSlow: Int = 30,
+    val paperAuto: Boolean = false,
 )
 
 data class JournalEntry(

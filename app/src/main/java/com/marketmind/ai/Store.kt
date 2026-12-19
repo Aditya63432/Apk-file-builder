@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /** Everything is stored privately on this phone only (app-private SharedPreferences). */
 class Store(ctx: Context) {
-    private val sp = ctx.getSharedPreferences("marketmind", Context.MODE_PRIVATE)
+    internal val sp = ctx.getSharedPreferences("marketmind", Context.MODE_PRIVATE)
 
     fun loadSettings(): Settings {
         val d = Settings()
@@ -22,6 +22,7 @@ class Store(ctx: Context) {
             setupAlerts = sp.getBoolean("setupAlerts", d.setupAlerts),
             smaFast = sp.getInt("smaFast", d.smaFast),
             smaSlow = sp.getInt("smaSlow", d.smaSlow),
+            paperAuto = sp.getBoolean("paperAuto", d.paperAuto),
         )
     }
 
@@ -38,6 +39,7 @@ class Store(ctx: Context) {
             .putBoolean("setupAlerts", s.setupAlerts)
             .putInt("smaFast", s.smaFast)
             .putInt("smaSlow", s.smaSlow)
+            .putBoolean("paperAuto", s.paperAuto)
             .apply()
     }
 

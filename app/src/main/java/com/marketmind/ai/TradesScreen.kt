@@ -23,14 +23,15 @@ private val EMOTIONS = listOf("Calm", "Confident", "FOMO", "Revenge", "Fear", "B
 fun TradesScreen(state: UiState, vm: TradeViewModel, sub: Int, onSub: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = sub, containerColor = BgDark, contentColor = Green) {
-            listOf("Open (${state.positions.size})", "Journal", "Size").forEachIndexed { i, t ->
+            listOf("Open (${state.positions.size})", "Journal", "Size", "Paper").forEachIndexed { i, t ->
                 Tab(selected = sub == i, onClick = { onSub(i) }, text = { Text(t) })
             }
         }
         when (sub) {
             0 -> OpenPane(state, vm)
             1 -> JournalPane(state, vm)
-            else -> SizePane(state, vm)
+            2 -> SizePane(state, vm)
+            else -> PaperPane(state, vm)
         }
     }
 }
