@@ -13,6 +13,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.util.Random
+import kotlin.math.abs
 import kotlin.math.exp
 
 data class UiState(
@@ -20,6 +21,7 @@ data class UiState(
     val watchlist: List<Instrument>,
     val journal: List<JournalEntry>,
     val alerts: List<PriceAlert>,
+    val positions: List<Position>,
     val quotes: Map<String, Quote> = emptyMap(),
     val live: Boolean = false,
     val status: String = "Demo mode: add your Upstox token in More > Settings for live prices",
@@ -27,6 +29,7 @@ data class UiState(
     val selected: Instrument = INDICES[0],
     val candles: List<Candle> = emptyList(),
     val tech: Tech? = null,
+    val pivots: Pivots? = null,
     val news: List<NewsItem> = emptyList(),
     val newsLoading: Boolean = false,
     val newsError: String? = null,
@@ -46,6 +49,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             watchlist = store.loadWatchlist(),
             journal = store.loadJournal(),
             alerts = store.loadAlerts(),
+            positions = store.loadPositions(),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -61,6 +65,12 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 refreshCandlesNow()
                 delay(20_000)
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                refreshLevelsNow()
+                delay(600_000)
             }
         }
         refreshNews()
@@ -93,6 +103,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             checkAlerts()
+            checkPositions()
         } catch (e: Exception) {
             _state.update { it.copy(live = false, status = "Upstox error: ${e.message ?: "unknown"}") }
         }
@@ -123,13 +134,14 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                 lastUpdate = "%02d:%02d:%02d".format(now.hour, now.minute, now.second),
             )
         }
-        viewModelScope.launch { checkAlerts() }
+        checkAlerts()
+        checkPositions()
     }
 
-    // ---------------- candles + analysis ----------------
+    // ---------------- candles + analysis + levels ----------------
     fun select(i: Instrument) {
-        _state.update { it.copy(selected = i, candles = emptyList(), tech = null) }
-        viewModelScope.launch { refreshCandlesNow() }
+        _state.update { it.copy(selected = i, candles = emptyList(), tech = null, pivots = null) }
+        viewModelScope.launch { refreshCandlesNow(); refreshLevelsNow() }
     }
 
     private suspend fun refreshCandlesNow() {
@@ -147,20 +159,39 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun refreshLevelsNow() {
+        val s = _state.value
+        val inst = s.selected
+        try {
+            val pv = if (s.settings.token.isBlank()) {
+                val b = baseFor(inst)
+                Indicators.pivots(b * 1.006, b * 0.994, b * 1.0005)
+            } else {
+                val today = LocalDate.now(IST)
+                val days = Upstox.daily(inst.key, s.settings.token, today.minusDays(12), today)
+                val prev = days.lastOrNull { java.time.Instant.ofEpochMilli(it.t).atZone(IST).toLocalDate().isBefore(today) }
+                prev?.let { Indicators.pivots(it.h, it.l, it.c) }
+            }
+            if (_state.value.selected.key == inst.key) _state.update { it.copy(pivots = pv) }
+        } catch (e: Exception) {
+            // Pivots are optional: the rest of the analysis works without previous-day data.
+        }
+    }
+
     fun refreshCandles() {
-        viewModelScope.launch { refreshCandlesNow() }
+        viewModelScope.launch { refreshCandlesNow(); refreshLevelsNow() }
     }
 
     private fun demoCandles(i: Instrument): List<Candle> {
         val end = demoPrices[i.key] ?: baseFor(i)
-        val n = 90
+        val n = 120
         val closes = DoubleArray(n)
         var p = end
         for (k in n - 1 downTo 0) {
             closes[k] = p
             p /= exp(rnd.nextGaussian() * 0.0006)
         }
-        val now = System.currentTimeMillis()
+        val now = System.currentTimeMillis() / 60_000L * 60_000L
         return (0 until n).map { k ->
             val c = closes[k]
             val o = if (k == 0) c else closes[k - 1]
@@ -196,16 +227,17 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSettings(s: Settings) {
         store.saveSettings(s)
         _state.update { it.copy(settings = s, toast = "Settings saved") }
-        viewModelScope.launch { pollQuotes(); refreshCandlesNow() }
+        viewModelScope.launch { pollQuotes(); refreshCandlesNow(); refreshLevelsNow() }
     }
 
     // ---------------- journal ----------------
-    fun addTrade(symbol: String, side: String, qty: Int, entry: Double, exit: Double, emotion: String, note: String) {
+    fun addTrade(symbol: String, side: String, qty: Int, entry: Double, exit: Double, emotion: String, note: String, risk: Double = 0.0) {
         if (symbol.isBlank() || qty <= 0 || entry <= 0 || exit <= 0) {
             toast("Fill symbol, quantity, entry and exit")
             return
         }
-        val e = JournalEntry(System.currentTimeMillis(), System.currentTimeMillis(), symbol.trim().uppercase(), side, qty, entry, exit, emotion, note.trim())
+        val now = System.currentTimeMillis()
+        val e = JournalEntry(now, now, symbol.trim().uppercase(), side, qty, entry, exit, emotion, note.trim(), risk)
         _state.update {
             val list = listOf(e) + it.journal
             store.saveJournal(list)
@@ -221,11 +253,108 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun todayPnl(): Double {
-        val today = LocalDate.now(IST)
-        return _state.value.journal
-            .filter { ZonedDateTime.ofInstant(Instant.ofEpochMilli(it.time), IST).toLocalDate() == today }
-            .sumOf { it.pnl }
+    private fun isToday(t: Long): Boolean =
+        ZonedDateTime.ofInstant(Instant.ofEpochMilli(t), IST).toLocalDate() == LocalDate.now(IST)
+
+    fun todayPnl(): Double = _state.value.journal.filter { isToday(it.time) }.sumOf { it.pnl }
+
+    /** Trading-discipline status from today's journal entries and your rules. Advisory only. */
+    fun discipline(): Discipline {
+        val s = _state.value
+        val today = s.journal.filter { isToday(it.time) }.sortedByDescending { it.time }
+        var streak = 0
+        for (t in today) {
+            if (t.pnl < 0) streak++ else break
+        }
+        val pnl = today.sumOf { it.pnl }
+        val limit = s.settings.capital * s.settings.dailyLossPct / 100
+        val reason = when {
+            pnl <= -limit -> "Daily loss limit reached. Stop trading for today."
+            streak >= s.settings.maxLosses -> "$streak losses in a row. Take a break before the next trade."
+            today.size >= s.settings.maxTrades -> "You have taken ${today.size} trades today (your max is ${s.settings.maxTrades})."
+            else -> null
+        }
+        return Discipline(today.size, s.settings.maxTrades, streak, s.settings.maxLosses, pnl, limit, reason != null, reason)
+    }
+
+    // ---------------- positions ----------------
+    fun openPosition(inst: Instrument, long: Boolean, qty: Int, entry: Double, stop: Double, target: Double) {
+        if (qty <= 0 || entry <= 0 || stop <= 0) {
+            toast("Enter quantity, entry and stop-loss")
+            return
+        }
+        if ((long && stop >= entry) || (!long && stop <= entry)) {
+            toast(if (long) "For a long trade the stop must be below entry" else "For a short trade the stop must be above entry")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val p = Position(now, inst.symbol, inst.key, if (long) "LONG" else "SHORT", qty, entry, stop, target, now, abs(entry - stop) * qty)
+        _state.update {
+            val list = listOf(p) + it.positions
+            store.savePositions(list)
+            it.copy(positions = list, toast = "Tracking ${inst.symbol}. You will get alerts at stop, +1R and target.")
+        }
+    }
+
+    fun closePosition(id: Long, exit: Double, emotion: String, note: String) {
+        val p = _state.value.positions.firstOrNull { it.id == id } ?: return
+        _state.update {
+            val list = it.positions.filter { x -> x.id != id }
+            store.savePositions(list)
+            it.copy(positions = list)
+        }
+        addTrade(p.symbol, p.side, p.qty, p.entry, exit, emotion, note, p.risk)
+    }
+
+    fun moveStopToBreakeven(id: Long) {
+        _state.update {
+            val list = it.positions.map { p -> if (p.id == id) p.copy(stop = p.entry, alerted = p.alerted) else p }
+            store.savePositions(list)
+            it.copy(positions = list, toast = "Stop moved to entry (breakeven)")
+        }
+    }
+
+    fun removePosition(id: Long) {
+        _state.update {
+            val list = it.positions.filter { p -> p.id != id }
+            store.savePositions(list)
+            it.copy(positions = list)
+        }
+    }
+
+    private fun checkPositions() {
+        val s = _state.value
+        if (s.positions.isEmpty()) return
+        var msg: String? = null
+        var changed = false
+        val updated = s.positions.map { p ->
+            val ltp = s.quotes[p.key]?.ltp ?: return@map p
+            val r = p.rNow(ltp)
+            val hitStop = if (p.long) ltp <= p.stop else ltp >= p.stop
+            val hitTarget = if (p.long) ltp >= p.target else ltp <= p.target
+            when {
+                hitStop && !p.alerted.contains("stop") -> {
+                    msg = "STOP HIT: ${p.symbol} at %.2f. Exit as planned.".format(ltp)
+                    changed = true
+                    p.copy(alerted = p.alerted + ",stop")
+                }
+                hitTarget && !p.alerted.contains("target") -> {
+                    msg = "TARGET HIT: ${p.symbol} at %.2f. Book profit or trail the stop.".format(ltp)
+                    changed = true
+                    p.copy(alerted = p.alerted + ",target")
+                }
+                r >= 1.0 && !p.alerted.contains("1r") -> {
+                    msg = "${p.symbol} is +1R. Consider booking half and moving the stop to breakeven."
+                    changed = true
+                    p.copy(alerted = p.alerted + ",1r")
+                }
+                else -> p
+            }
+        }
+        if (changed) {
+            store.savePositions(updated)
+            _state.update { it.copy(positions = updated, toast = msg) }
+        }
     }
 
     // ---------------- alerts ----------------

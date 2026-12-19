@@ -6,8 +6,6 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 val IST: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -67,6 +65,7 @@ object Analysis {
 
     fun analyze(c: List<Candle>): Tech? {
         if (c.size < 22) return null
+        val pro = Indicators.pro(c)
         val closes = c.map { it.c }
         val last = closes.last()
         val e9 = ema(closes, 9).last()
@@ -91,8 +90,25 @@ object Analysis {
             if (last > vw) { score += 25; reasons += "Price is above VWAP (buyers in control today)" }
             else { score -= 25; reasons += "Price is below VWAP (sellers in control today)" }
         }
-        if (e9 > e21) { score += 25; reasons += "EMA 9 above EMA 21 (short-term uptrend)" }
-        else { score -= 25; reasons += "EMA 9 below EMA 21 (short-term downtrend)" }
+        if (e9 > e21) { score += 20; reasons += "EMA 9 above EMA 21 (short-term uptrend)" }
+        else { score -= 20; reasons += "EMA 9 below EMA 21 (short-term downtrend)" }
+
+        if (pro.t5 != 0) {
+            score += 10 * pro.t5
+            reasons += if (pro.t5 > 0) "5-minute trend is up" else "5-minute trend is down"
+        }
+        if (pro.t15 != 0) {
+            score += 10 * pro.t15
+            reasons += if (pro.t15 > 0) "15-minute trend is up" else "15-minute trend is down"
+        }
+        pro.supertrendUp?.let {
+            score += if (it) 10 else -10
+            reasons += if (it) "Supertrend (5m) is bullish" else "Supertrend (5m) is bearish"
+        }
+        pro.macdHist?.let {
+            score += if (it > 0) 5 else -5
+            reasons += if (it > 0) "MACD histogram positive (momentum rising)" else "MACD histogram negative (momentum falling)"
+        }
 
         if (rsi != null) {
             when {
@@ -105,8 +121,8 @@ object Analysis {
         }
         if (orbHigh != null && orbLow != null) {
             when {
-                last > orbHigh -> { score += 25; reasons += "Broke above the first-15-minute high (opening range breakout)" }
-                last < orbLow -> { score -= 25; reasons += "Broke below the first-15-minute low (opening range breakdown)" }
+                last > orbHigh -> { score += 20; reasons += "Above the first-15-minute high (opening range breakout)" }
+                last < orbLow -> { score -= 20; reasons += "Below the first-15-minute low (opening range breakdown)" }
                 else -> reasons += "Still inside the opening range, no breakout yet"
             }
         }
@@ -116,10 +132,12 @@ object Analysis {
         score = score.coerceIn(-100, 100)
 
         val now = ZonedDateTime.now(IST)
-        val m = now.hour * 60 + now.minute
-        if (m < 9 * 60 + 30) cautions += "First 15 minutes after the open are very volatile"
-        if (m > 15 * 60) cautions += "Close to market close: avoid fresh positions and square off intraday trades"
+        val ses = Indicators.session(now)
+        if (ses.quality == 0) cautions += "${ses.label}: ${ses.advice}"
+        if (ses.label == "Midday chop") cautions += ses.advice
         if (atr / last < 0.0004) cautions += "Range is very tight right now, so there is little edge"
+        if (pro.regime.trend.startsWith("Sideways")) cautions += "Market is choppy: trend signals fail more often here"
+        if (pro.regime.volatility == "High") cautions += "Volatility is high: widen stops or cut size"
         if (vw == null) cautions += "No volume for indices, so VWAP is unavailable"
 
         val signal = when {
@@ -127,9 +145,84 @@ object Analysis {
             score <= -35 -> "SHORT BIAS"
             else -> "WAIT"
         }
-        return Tech(last, vw, e9, e21, rsi, dayHigh, dayLow, orbHigh, orbLow, atr, sigma, signal, score, reasons, cautions)
+        return Tech(last, vw, e9, e21, rsi, dayHigh, dayLow, orbHigh, orbLow, atr, sigma, signal, score, reasons, cautions, pro)
     }
 
+    // ------------------------------------------------------------------
+    // Trade plan + checklist
+    // ------------------------------------------------------------------
+    fun buildPlan(tech: Tech, c: List<Candle>, entry: Double, long: Boolean, rr: Double, pv: Pivots?): TradePlan {
+        val atr = tech.atr
+        val recent = c.takeLast(10)
+        val structure = if (long) recent.minOf { it.l } - 0.1 * atr else recent.maxOf { it.h } + 0.1 * atr
+        val dist = abs(entry - structure).coerceIn(2.5 * atr, 8.0 * atr)
+        val stop = if (long) entry - dist else entry + dist
+        val t1 = if (long) entry + dist else entry - dist
+        val t2 = if (long) entry + dist * rr else entry - dist * rr
+        val levels = listOfNotNull(
+            pv?.pp, pv?.r1, pv?.r2, pv?.r3, pv?.s1, pv?.s2, pv?.s3, pv?.prevHigh, pv?.prevLow, pv?.prevClose,
+            tech.dayHigh, tech.dayLow, tech.vwap,
+        )
+        val next = if (long) levels.filter { it > entry * 1.0002 }.minOrNull() else levels.filter { it < entry * 0.9998 }.maxOrNull()
+        val room = next?.let { abs(it - entry) / dist }
+        return TradePlan(
+            long = long, entry = entry, stop = stop, t1 = t1, t2 = t2, riskPerUnit = dist,
+            nextLevel = next, roomR = room,
+            stopWhy = "Beyond the last 10-candle ${if (long) "low" else "high"}, at least 2.5x the typical 1-minute range",
+            trail = "At +1R move the stop to your entry and book half. After that trail it behind the 1-minute EMA 21 or the last swing ${if (long) "low" else "high"}.",
+        )
+    }
+
+    fun checklist(tech: Tech, plan: TradePlan, qty: Int, ses: Session, disc: Discipline): List<CheckItem> {
+        val dir = if (plan.long) 1 else -1
+        val p = tech.pro
+        val out = ArrayList<CheckItem>()
+        out += CheckItem(
+            "Higher timeframes agree",
+            p.t5 != -dir && p.t15 != -dir && (p.t5 == dir || p.t15 == dir),
+            "5m ${arrow(p.t5)}  15m ${arrow(p.t15)}",
+        )
+        out += CheckItem(
+            "Price on the right side of VWAP",
+            tech.vwap?.let { if (plan.long) tech.last > it else tech.last < it } ?: true,
+            tech.vwap?.let { "VWAP %.2f".format(it) } ?: "Not available for indices",
+        )
+        out += CheckItem(
+            "Supertrend agrees",
+            p.supertrendUp?.let { it == plan.long } ?: true,
+            when (p.supertrendUp) { true -> "Bullish"; false -> "Bearish"; null -> "Not enough data" },
+        )
+        val trending = (plan.long && p.regime.trend == "Trending up") || (!plan.long && p.regime.trend == "Trending down")
+        out += CheckItem("Market is trending your way", trending, p.regime.trend)
+        out += CheckItem(
+            "Room to the next level (1.5R or more)",
+            plan.roomR == null || plan.roomR >= 1.5,
+            plan.roomR?.let { "%.1fR to %.2f".format(it, plan.nextLevel) } ?: "No nearby level found",
+        )
+        out += CheckItem("Good time of day", ses.quality >= 1, ses.label)
+        out += CheckItem("Size fits your risk rule", qty > 0, if (qty > 0) "$qty units" else "Stop too wide for your risk limit")
+        out += CheckItem("Within your daily rules", !disc.blocked, disc.reason ?: "Trades ${disc.tradesToday}/${disc.maxTrades}, loss streak ${disc.lossStreak}")
+        return out
+    }
+
+    fun arrow(t: Int) = when {
+        t > 0 -> "up"
+        t < 0 -> "down"
+        else -> "flat"
+    }
+
+    fun grade(items: List<CheckItem>): Pair<String, String> {
+        val ok = items.count { it.ok }
+        return when {
+            ok >= 7 -> "A" to "Strong setup: most conditions line up."
+            ok >= 5 -> "B" to "Decent setup: be selective and keep size modest."
+            else -> "C" to "Weak setup: most conditions are missing. Skipping is a valid trade."
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Position sizing and simulation
+    // ------------------------------------------------------------------
     /** Position sizing from risk % of capital. lot = 1 for equity. */
     fun plan(capital: Double, riskPct: Double, entry: Double, stop: Double, rr: Double, long: Boolean, lot: Int = 1): RiskPlan {
         val perUnit = abs(entry - stop)
@@ -143,7 +236,7 @@ object Analysis {
         val qty = if (lot > 1) lots * lot else rawQty
         val target = if (long) entry + perUnit * rr else entry - perUnit * rr
         val used = qty * entry
-        if (qty == 0) warnings += "Stop is too wide for your risk limit. Tighten the stop or reduce the size of your risk."
+        if (qty == 0) warnings += "Stop is too wide for your risk limit. Tighten the stop or accept a smaller risk."
         if (long && stop >= entry) warnings += "For a long trade the stop-loss must be below the entry"
         if (!long && stop <= entry) warnings += "For a short trade the stop-loss must be above the entry"
         if (used > capital) warnings += "Position value is higher than your capital, so it needs margin/leverage"
@@ -152,7 +245,7 @@ object Analysis {
         return RiskPlan(qty, lots, qty * perUnit, target, qty * perUnit * rr, used, warnings)
     }
 
-    /** Monte Carlo on 1-minute random walk. Illustrative only: real markets are not a random walk. */
+    /** Monte Carlo on a 1-minute random walk. Illustrative only: real markets are not a random walk. */
     fun simulate(entry: Double, stop: Double, target: Double, sigma: Double, minutes: Int, long: Boolean, runs: Int = 3000): Sim {
         val rnd = java.util.Random()
         val risk = abs(entry - stop).coerceAtLeast(1e-9)
@@ -186,8 +279,4 @@ object Analysis {
     }
 
     fun scenarioMoves(): List<Double> = listOf(-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0)
-
-    fun roundTo(v: Double, step: Double): Double = (v / step).let { Math.round(it) * step }
-
-    fun clampPrice(p: Double) = max(0.05, min(p, 1e9))
 }

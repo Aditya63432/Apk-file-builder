@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- candle 1 (red) -->
+    <path android:fillColor="#FF5A5F" android:pathData="M37,40h2v34h-2z" />
+    <path android:fillColor="#FF5A5F" android:pathData="M33,50h10v16h-10z" />
+    <!-- candle 2 (green) -->
+    <path android:fillColor="#00D09C" android:pathData="M53,34h2v32h-2z" />
+    <path android:fillColor="#00D09C" android:pathData="M49,40h10v18h-10z" />
+    <!-- candle 3 (green, taller) -->
+    <path android:fillColor="#00D09C" android:pathData="M69,26h2v32h-2z" />
+    <path android:fillColor="#00D09C" android:pathData="M65,31h10v20h-10z" />
+</vector>

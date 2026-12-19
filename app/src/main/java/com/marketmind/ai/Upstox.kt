@@ -68,4 +68,22 @@ object Upstox {
         }
         list.sortedBy { it.t }
     }
+
+    /** Daily candles between two dates (inclusive), oldest first. */
+    suspend fun daily(key: String, token: String, from: java.time.LocalDate, to: java.time.LocalDate): List<Candle> = withContext(Dispatchers.IO) {
+        val k = URLEncoder.encode(key, "UTF-8").replace("+", "%20")
+        val body = get("$BASE/v3/historical-candle/$k/days/1/$to/$from", token)
+        val arr = JSONObject(body).getJSONObject("data").getJSONArray("candles")
+        val list = ArrayList<Candle>(arr.length())
+        for (i in 0 until arr.length()) {
+            val a = arr.getJSONArray(i)
+            val t = try {
+                OffsetDateTime.parse(a.getString(0)).toInstant().toEpochMilli()
+            } catch (e: Exception) {
+                0L
+            }
+            list.add(Candle(t, a.getDouble(1), a.getDouble(2), a.getDouble(3), a.getDouble(4), a.optDouble(5, 0.0)))
+        }
+        list.sortedBy { it.t }
+    }
 }

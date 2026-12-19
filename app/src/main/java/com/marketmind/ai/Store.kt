@@ -16,6 +16,8 @@ class Store(ctx: Context) {
             riskPct = sp.getFloat("riskPct", d.riskPct.toFloat()).toDouble(),
             dailyLossPct = sp.getFloat("dailyLossPct", d.dailyLossPct.toFloat()).toDouble(),
             rr = sp.getFloat("rr", d.rr.toFloat()).toDouble(),
+            maxTrades = sp.getInt("maxTrades", d.maxTrades),
+            maxLosses = sp.getInt("maxLosses", d.maxLosses),
         )
     }
 
@@ -26,6 +28,8 @@ class Store(ctx: Context) {
             .putFloat("riskPct", s.riskPct.toFloat())
             .putFloat("dailyLossPct", s.dailyLossPct.toFloat())
             .putFloat("rr", s.rr.toFloat())
+            .putInt("maxTrades", s.maxTrades)
+            .putInt("maxLosses", s.maxLosses)
             .apply()
     }
 
@@ -57,6 +61,7 @@ class Store(ctx: Context) {
                 JournalEntry(
                     o.getLong("id"), o.getLong("t"), o.getString("sym"), o.getString("side"), o.getInt("q"),
                     o.getDouble("en"), o.getDouble("ex"), o.optString("emo", ""), o.optString("note", ""),
+                    o.optDouble("risk", 0.0),
                 )
             }
         } catch (e: Exception) {
@@ -69,10 +74,40 @@ class Store(ctx: Context) {
         list.forEach {
             a.put(
                 JSONObject().put("id", it.id).put("t", it.time).put("sym", it.symbol).put("side", it.side)
-                    .put("q", it.qty).put("en", it.entry).put("ex", it.exit).put("emo", it.emotion).put("note", it.note),
+                    .put("q", it.qty).put("en", it.entry).put("ex", it.exit).put("emo", it.emotion)
+                    .put("note", it.note).put("risk", it.risk),
             )
         }
         sp.edit().putString("journal", a.toString()).apply()
+    }
+
+    fun loadPositions(): List<Position> {
+        val raw = sp.getString("positions", null) ?: return emptyList()
+        return try {
+            val a = JSONArray(raw)
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                Position(
+                    o.getLong("id"), o.getString("sym"), o.getString("key"), o.getString("side"), o.getInt("q"),
+                    o.getDouble("en"), o.getDouble("sl"), o.getDouble("tg"), o.getLong("t"), o.optDouble("risk", 0.0),
+                    o.optString("al", ""),
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun savePositions(list: List<Position>) {
+        val a = JSONArray()
+        list.forEach {
+            a.put(
+                JSONObject().put("id", it.id).put("sym", it.symbol).put("key", it.key).put("side", it.side)
+                    .put("q", it.qty).put("en", it.entry).put("sl", it.stop).put("tg", it.target)
+                    .put("t", it.openedAt).put("risk", it.risk).put("al", it.alerted),
+            )
+        }
+        sp.edit().putString("positions", a.toString()).apply()
     }
 
     fun loadAlerts(): List<PriceAlert> {

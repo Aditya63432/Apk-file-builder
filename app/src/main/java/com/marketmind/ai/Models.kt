@@ -14,6 +14,8 @@ data class Settings(
     val riskPct: Double = 1.0,
     val dailyLossPct: Double = 3.0,
     val rr: Double = 2.0,
+    val maxTrades: Int = 5,
+    val maxLosses: Int = 3,
 )
 
 data class JournalEntry(
@@ -26,13 +28,59 @@ data class JournalEntry(
     val exit: Double,
     val emotion: String,
     val note: String,
+    val risk: Double = 0.0, // planned max loss in rupees, 0 if unknown
 ) {
     val pnl: Double get() = (exit - entry) * qty * (if (side == "LONG") 1 else -1)
+    val rMultiple: Double? get() = if (risk > 0) pnl / risk else null
+}
+
+data class Position(
+    val id: Long,
+    val symbol: String,
+    val key: String,
+    val side: String,
+    val qty: Int,
+    val entry: Double,
+    val stop: Double,
+    val target: Double,
+    val openedAt: Long,
+    val risk: Double,
+    val alerted: String = "", // comma list of stages already notified: 1r,stop,target
+) {
+    val long get() = side == "LONG"
+    fun pnl(ltp: Double) = (ltp - entry) * qty * (if (long) 1 else -1)
+    fun rNow(ltp: Double): Double {
+        val perUnit = kotlin.math.abs(entry - stop)
+        return if (perUnit <= 0) 0.0 else (ltp - entry) * (if (long) 1 else -1) / perUnit
+    }
 }
 
 data class PriceAlert(val id: Long, val symbol: String, val key: String, val above: Boolean, val price: Double, val triggered: Boolean = false)
 
 data class NewsItem(val title: String, val link: String, val source: String, val time: String, val tone: String)
+
+/** Previous-session levels. */
+data class Pivots(
+    val prevHigh: Double, val prevLow: Double, val prevClose: Double,
+    val pp: Double, val r1: Double, val r2: Double, val r3: Double,
+    val s1: Double, val s2: Double, val s3: Double,
+    val bc: Double, val tc: Double,
+) {
+    val cprWidthPct: Double get() = kotlin.math.abs(tc - bc) / pp * 100
+}
+
+data class PatternHit(val name: String, val bullish: Boolean?)
+
+data class Regime(val trend: String, val er: Double, val volatility: String)
+
+data class Pro(
+    val t1: Int, val t5: Int, val t15: Int, // +1 up, -1 down, 0 flat/unknown
+    val regime: Regime,
+    val macdHist: Double?,
+    val bbUpper: Double?, val bbLower: Double?, val bbPos: Double?, // %b 0..1
+    val supertrendUp: Boolean?,
+    val patterns: List<PatternHit>,
+)
 
 data class Tech(
     val last: Double,
@@ -50,6 +98,35 @@ data class Tech(
     val score: Int,
     val reasons: List<String>,
     val cautions: List<String>,
+    val pro: Pro,
+)
+
+data class TradePlan(
+    val long: Boolean,
+    val entry: Double,
+    val stop: Double,
+    val t1: Double,
+    val t2: Double,
+    val riskPerUnit: Double,
+    val nextLevel: Double?,
+    val roomR: Double?,
+    val stopWhy: String,
+    val trail: String,
+)
+
+data class CheckItem(val label: String, val ok: Boolean, val detail: String)
+
+data class Session(val label: String, val advice: String, val quality: Int) // 0 avoid, 1 ok, 2 prime
+
+data class Discipline(
+    val tradesToday: Int,
+    val maxTrades: Int,
+    val lossStreak: Int,
+    val maxLosses: Int,
+    val pnlToday: Double,
+    val limit: Double,
+    val blocked: Boolean,
+    val reason: String?,
 )
 
 data class Prefill(val entry: Double, val stop: Double, val long: Boolean)
