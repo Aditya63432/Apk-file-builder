@@ -118,7 +118,7 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (needs) permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.saveSettings(s.copy(bgAlerts = true))
     }
-    var token by remember { mutableStateOf(s.token) }
+    var token by remember(s.token) { mutableStateOf(s.token) }
     var capital by remember { mutableStateOf(s.capital.toString()) }
     var risk by remember { mutableStateOf(s.riskPct.toString()) }
     var daily by remember { mutableStateOf(s.dailyLossPct.toString()) }
