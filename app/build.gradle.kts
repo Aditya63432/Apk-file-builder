@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -44,7 +46,7 @@ if (!sherpaAar.exists()) {
     sherpaAar.parentFile.mkdirs()
     println("Downloading sherpa-onnx-1.13.8.aar (about 50 MB)...")
     val tmp = file("libs/sherpa-onnx-1.13.8.aar.part")
-    java.net.URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar")
+    URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar")
         .toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
     tmp.renameTo(sherpaAar)
 }
