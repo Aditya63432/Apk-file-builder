@@ -128,15 +128,40 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            SectionCard("Live data: Upstox") {
-                Hint("Paste your Upstox token to get live NSE prices. Upstox offers a long-lived read-only Analytics Token for market data (generate it from your Upstox developer account). The normal daily access token also works but expires every day. This app only reads prices and never places orders.")
+            SectionCard("Live data: Upstox or FYERS") {
+                Hint("Paste a token to get live NSE prices. Upstox: its long-lived read-only Analytics Token works (generate it in your Upstox developer account); the daily access token also works. FYERS: use the FYERS login helper below, or paste \"APPID-100:ACCESS_TOKEN\" (with the colon). FYERS tokens expire every day at 6:30 AM. This app only reads prices and never places orders.")
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
-                    token, { token = it.trim() }, label = { Text("Upstox token") }, singleLine = true,
+                    token, { token = it.trim() }, label = { Text("Token (Upstox, or FYERS as APPID:TOKEN)") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                 )
                 Hint("Stored only on this phone.")
                 Text(state.status, fontSize = 12.sp, color = if (state.live) Green else Amber)
+            }
+        }
+        item {
+            var appId by rememberSaveable { mutableStateOf("") }
+            var secret by remember { mutableStateOf("") } // never saved
+            var redirect by rememberSaveable { mutableStateOf("https://trade.fyers.in/api-login/redirect-uri/index.html") }
+            var pasted by remember { mutableStateOf("") }
+            var msg by remember { mutableStateOf("") }
+            val ctx = LocalContext.current
+            SectionCard("FYERS login helper", "Get today's FYERS token inside the app") {
+                Hint("One time: create an app at FYERS (myapi.fyers.in), allow Market Data, and set its Redirect URL to the address below. Each trading day: 1) open the FYERS login, 2) log in, 3) copy the address your browser lands on (it contains auth_code=) and paste it here, 4) tap Get token. Your App Secret is used once and is not stored.")
+                OutlinedTextField(appId, { appId = it.trim() }, label = { Text("App ID (like ABCD1234E5-100)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(redirect, { redirect = it.trim() }, label = { Text("Redirect URL (must match your FYERS app)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(secret, { secret = it.trim() }, label = { Text("App Secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                Button(enabled = appId.isNotBlank() && redirect.isNotBlank(), onClick = {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Fyers.loginUrl(appId, redirect))))
+                    } catch (e: Exception) { msg = "Could not open the browser." }
+                }) { Text("1. Open FYERS login") }
+                OutlinedTextField(pasted, { pasted = it }, label = { Text("Paste the address (or auth_code)") }, modifier = Modifier.fillMaxWidth())
+                Button(enabled = appId.isNotBlank() && secret.isNotBlank() && pasted.isNotBlank(), onClick = {
+                    msg = "Working..."
+                    vm.fyersLogin(appId, secret, pasted) { m -> msg = m; if (m.startsWith("FYERS token saved")) { secret = ""; pasted = "" } }
+                }) { Text("2. Get token") }
+                if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("Login failed")) Red else Green)
             }
         }
         item {

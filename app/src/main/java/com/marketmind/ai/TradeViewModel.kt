@@ -24,7 +24,7 @@ data class UiState(
     val positions: List<Position>,
     val quotes: Map<String, Quote> = emptyMap(),
     val live: Boolean = false,
-    val status: String = "Demo mode: add your Upstox token in More > Settings for live prices",
+    val status: String = "Demo mode: add your Upstox or FYERS token in More > Settings for live prices",
     val lastUpdate: String = "",
     val selected: Instrument = INDICES[0],
     val candles: List<Candle> = emptyList(),
@@ -128,7 +128,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             val res = Screener.screen(INDICES + s.watchlist, s.settings.smaFast, s.settings.smaSlow, 3, false) { inst ->
                 try {
                     if (demo) demoDaily(inst) else {
-                        val r = Upstox.daily(inst.key, s.settings.token, today.minusDays(420), today)
+                        val r = Market.daily(inst.key, s.settings.token, today.minusDays(420), today)
                         delay(250)
                         r
                     }
@@ -180,7 +180,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
             val out = ArrayList<ScanItem>()
             for (inst in INDICES + s.watchlist) {
                 val candles = try {
-                    if (s.settings.token.isBlank()) demoCandles(inst) else Upstox.intraday(inst.key, s.settings.token)
+                    if (s.settings.token.isBlank()) demoCandles(inst) else Market.intraday(inst.key, s.settings.token)
                 } catch (e: Exception) {
                     delay(200)
                     continue
@@ -256,7 +256,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         }
         try {
             val optKeys = s.paper.positions.filter { it.isOpt }.map { it.key }
-            val m = Upstox.ltp((all.map { it.key } + optKeys).distinct(), s.settings.token)
+            val m = Market.ltp((all.map { it.key } + optKeys).distinct(), s.settings.token)
             val now = ZonedDateTime.now(IST)
             _state.update { st ->
                 val merged = HashMap<String, Quote>()
@@ -268,14 +268,14 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                 for (k in optKeys) m[k]?.let { merged[k] = it }
                 st.copy(
                     quotes = merged, live = true,
-                    status = if (merged.isEmpty()) "Connected, but no prices returned. Check instrument keys." else "LIVE from Upstox",
+                    status = if (merged.isEmpty()) "Connected, but no prices returned. Check instrument keys." else "LIVE from ${Market.providerName(s.settings.token)}",
                     lastUpdate = "%02d:%02d:%02d".format(now.hour, now.minute, now.second),
                 )
             }
             checkAlerts()
             checkPositions()
         } catch (e: Exception) {
-            _state.update { it.copy(live = false, status = "Upstox error: ${e.message ?: "unknown"}") }
+            _state.update { it.copy(live = false, status = "${Market.providerName(s.settings.token)} error: ${e.message ?: "unknown"}") }
         }
     }
 
@@ -300,7 +300,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 quotes = q, live = false,
-                status = "Demo mode: simulated prices. Add your Upstox token in More > Settings for live data",
+                status = "Demo mode: simulated prices. Add your Upstox or FYERS token in More > Settings for live data",
                 lastUpdate = "%02d:%02d:%02d".format(now.hour, now.minute, now.second),
             )
         }
@@ -318,7 +318,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val inst = s.selected
         try {
-            val candles = if (s.settings.token.isBlank()) demoCandles(inst) else Upstox.intraday(inst.key, s.settings.token)
+            val candles = if (s.settings.token.isBlank()) demoCandles(inst) else Market.intraday(inst.key, s.settings.token)
             if (_state.value.selected.key == inst.key) {
                 _state.update { it.copy(candles = candles, tech = Analysis.analyze(candles)) }
             }
@@ -338,7 +338,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
                 Indicators.pivots(b * 1.006, b * 0.994, b * 1.0005)
             } else {
                 val today = LocalDate.now(IST)
-                val days = Upstox.daily(inst.key, s.settings.token, today.minusDays(12), today)
+                val days = Market.daily(inst.key, s.settings.token, today.minusDays(12), today)
                 val prev = days.lastOrNull { java.time.Instant.ofEpochMilli(it.t).atZone(IST).toLocalDate().isBefore(today) }
                 prev?.let { Indicators.pivots(it.h, it.l, it.c) }
             }
@@ -394,6 +394,19 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------- settings ----------------
+    /** FYERS login helper: exchanges the pasted auth code for today's token and saves it. The secret is not stored. */
+    fun fyersLogin(appId: String, secret: String, pasted: String, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val tok = Fyers.login(appId.trim(), secret.trim(), pasted)
+                saveSettings(_state.value.settings.copy(token = tok))
+                onDone("FYERS token saved. It works until 6:30 AM tomorrow.")
+            } catch (e: Exception) {
+                onDone("Login failed: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
     fun saveSettings(s: Settings) {
         store.saveSettings(s)
         _state.update { it.copy(settings = s, toast = "Settings saved") }

@@ -54,8 +54,8 @@ class Store(ctx: Context) {
     }
 
     fun loadWatchlist(): List<Instrument> {
-        val raw = sp.getString("watchlist", null) ?: return DEFAULT_WATCHLIST
-        return try {
+        val raw = sp.getString("watchlist", null)
+        val list = if (raw == null) DEFAULT_WATCHLIST else try {
             val a = JSONArray(raw)
             (0 until a.length()).map {
                 val o = a.getJSONObject(it)
@@ -64,6 +64,8 @@ class Store(ctx: Context) {
         } catch (e: Exception) {
             DEFAULT_WATCHLIST
         }
+        Market.register(INDICES + list)
+        return list
     }
 
     fun saveWatchlist(list: List<Instrument>) {

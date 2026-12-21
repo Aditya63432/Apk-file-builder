@@ -70,7 +70,7 @@ class MonitorService : Service() {
             val now = ZonedDateTime.now(IST)
             val clock = "%02d:%02d:%02d".format(now.hour, now.minute, now.second)
             when {
-                st.token.isBlank() -> Notifier.updateMonitor(this, "Add your Upstox token in the app to start monitoring")
+                st.token.isBlank() -> Notifier.updateMonitor(this, "Add your Upstox or FYERS token in the app to start monitoring")
                 !marketOpen(now) -> Notifier.updateMonitor(this, "Market closed. Monitoring resumes at 9:15 IST")
                 else -> {
                     try {
@@ -92,7 +92,7 @@ class MonitorService : Service() {
         val alerts = store.loadAlerts().filter { !it.triggered }
         val paperPos = if (st.paperAuto) store.loadPaper(st.capital).positions else emptyList()
         val keys = (instruments.map { it.key } + positions.map { it.key } + alerts.map { it.key } + paperPos.map { it.key }).distinct()
-        val quotes = Upstox.ltp(keys, st.token)
+        val quotes = Market.ltp(keys, st.token)
         checkPriceAlerts(alerts, quotes)
         checkPositions(positions, quotes)
 
@@ -118,7 +118,7 @@ class MonitorService : Service() {
                 }
                 for (w in want) {
                     try {
-                        Upstox.bestChain(w.inst.key, st.token, now.toLocalDate())?.let { chains[w.inst.key] = it }
+                        Market.bestChain(w.inst.key, st.token, now.toLocalDate())?.let { chains[w.inst.key] = it }
                     } catch (e: Exception) {
                         // chain unavailable this cycle: the engine simply skips the option entry
                     }
@@ -176,7 +176,7 @@ class MonitorService : Service() {
         val today = java.time.LocalDate.now(IST)
         val res = Screener.screen(instruments.filter { !it.isIndex }, st.smaFast, st.smaSlow, 1, false) { inst ->
             try {
-                val r = Upstox.daily(inst.key, st.token, today.minusDays(420), today)
+                val r = Market.daily(inst.key, st.token, today.minusDays(420), today)
                 delay(250)
                 r
             } catch (e: Exception) {
@@ -206,7 +206,7 @@ class MonitorService : Service() {
         for (inst in instruments) {
             val ltp = quotes[inst.key]?.ltp ?: continue
             val candles = try {
-                Upstox.intraday(inst.key, st.token)
+                Market.intraday(inst.key, st.token)
             } catch (e: Exception) {
                 continue
             }
