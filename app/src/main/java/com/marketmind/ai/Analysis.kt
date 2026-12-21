@@ -202,6 +202,8 @@ object Analysis {
         out += CheckItem("Good time of day", ses.quality >= 1, ses.label)
         out += CheckItem("Size fits your risk rule", qty > 0, if (qty > 0) "$qty units" else "Stop too wide for your risk limit")
         out += CheckItem("Within your daily rules", !disc.blocked, disc.reason ?: "Trades ${disc.tradesToday}/${disc.maxTrades}, loss streak ${disc.lossStreak}")
+        val risk = Events.nearRisk(java.time.LocalDate.now(IST))
+        out += CheckItem("No major scheduled event", risk.isEmpty(), risk.firstOrNull()?.let { "${it.title} (${it.date})" } ?: "Nothing big today or tomorrow")
         return out
     }
 
@@ -214,8 +216,8 @@ object Analysis {
     fun grade(items: List<CheckItem>): Pair<String, String> {
         val ok = items.count { it.ok }
         return when {
-            ok >= 7 -> "A" to "Strong setup: most conditions line up."
-            ok >= 5 -> "B" to "Decent setup: be selective and keep size modest."
+            ok >= 8 -> "A" to "Strong setup: most conditions line up."
+            ok >= 6 -> "B" to "Decent setup: be selective and keep size modest."
             else -> "C" to "Weak setup: most conditions are missing. Skipping is a valid trade."
         }
     }

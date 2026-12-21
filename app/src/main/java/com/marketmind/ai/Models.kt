@@ -62,7 +62,7 @@ data class Position(
 
 data class PriceAlert(val id: Long, val symbol: String, val key: String, val above: Boolean, val price: Double, val triggered: Boolean = false)
 
-data class NewsItem(val title: String, val link: String, val source: String, val time: String, val tone: String)
+data class NewsItem(val title: String, val link: String, val source: String, val time: String, val tone: String, val impact: String = "", val severity: Int = 0)
 
 /** Previous-session levels. */
 data class Pivots(

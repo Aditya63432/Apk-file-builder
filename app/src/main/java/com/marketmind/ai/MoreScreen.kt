@@ -29,13 +29,14 @@ fun MoreScreen(state: UiState, vm: TradeViewModel) {
     var sub by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = sub, containerColor = BgDark, contentColor = Green) {
-            listOf("Alerts", "News", "Settings").forEachIndexed { i, t ->
+            listOf("Alerts", "World", "News", "Settings").forEachIndexed { i, t ->
                 Tab(selected = sub == i, onClick = { sub = i }, text = { Text(t) })
             }
         }
         when (sub) {
             0 -> AlertsPane(state, vm)
-            1 -> NewsPane(state, vm)
+            1 -> WorldPane(state)
+            2 -> NewsPane(state, vm)
             else -> SettingsPane(state, vm)
         }
     }
@@ -95,9 +96,11 @@ fun NewsPane(state: UiState, vm: TradeViewModel) {
             val c = when (n.tone) { "Positive" -> Green; "Negative" -> Red; "Mixed" -> Amber; else -> TextDim }
             AppCard(Modifier.fillMaxWidth().clickable { if (n.link.isNotBlank()) uri.openUri(n.link) }) {
                 Text(n.title, fontSize = 14.sp)
+                if (n.impact.isNotBlank()) Text(n.impact, fontSize = 12.sp, color = Amber)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill(n.tone, c)
+                    if (n.severity >= 2) Pill("Big impact", Amber)
                     Text("${n.source}  ${n.time}", fontSize = 11.sp, color = TextDim)
                 }
             }

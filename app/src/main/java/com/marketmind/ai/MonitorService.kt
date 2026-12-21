@@ -69,6 +69,7 @@ class MonitorService : Service() {
             }
             val now = ZonedDateTime.now(IST)
             val clock = "%02d:%02d:%02d".format(now.hour, now.minute, now.second)
+            eventHeadsUp(now)
             when {
                 st.token.isBlank() -> Notifier.updateMonitor(this, "Add your Upstox or FYERS token in the app to start monitoring")
                 !marketOpen(now) -> Notifier.updateMonitor(this, "Market closed. Monitoring resumes at 9:15 IST")
@@ -83,6 +84,20 @@ class MonitorService : Service() {
             }
             n++
             delay(15_000)
+        }
+    }
+
+    /** One heads-up per event per day (after 8:30 IST on weekdays) for big scheduled events today or tomorrow. */
+    private fun eventHeadsUp(now: ZonedDateTime) {
+        if (now.dayOfWeek.value >= 6 || now.hour * 60 + now.minute < 8 * 60 + 30) return
+        val today = now.toLocalDate()
+        val done = store.notified()
+        for (e in Events.between(today, today.plusDays(1))) {
+            if (e.level < 3 && !(e.level == 2 && e.date == today)) continue
+            val k = "event:${e.date}:${e.title}"
+            if (k in done) continue
+            val whenText = if (e.date == today) "today" else "tomorrow"
+            if (Notifier.alert(this, "Heads up: ${e.title}", "Scheduled $whenText. ${e.detail}")) store.markNotified(k)
         }
     }
 

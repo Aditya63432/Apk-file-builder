@@ -569,7 +569,8 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(newsLoading = true, newsError = null) }
         viewModelScope.launch {
             try {
-                val items = News.fetch()
+                val items = (News.fetch() + runCatching { News.fetch(News.WORLD_QUERY) }.getOrDefault(emptyList()))
+                    .distinctBy { it.title }.sortedByDescending { it.severity }.take(40)
                 _state.update { it.copy(news = items, newsLoading = false) }
             } catch (e: Exception) {
                 _state.update { it.copy(newsLoading = false, newsError = e.message ?: "Could not load news") }
