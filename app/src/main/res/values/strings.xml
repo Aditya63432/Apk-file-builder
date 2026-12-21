@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Free Voice Studio</string>
+    <string name="voice_packs">Voice packs</string>
+    <string name="prompt_hint">Voice prompt, e.g. marathi female happy / हिंदी पुरुष समाचार</string>
+    <string name="script_hint">Type your script here…\n\nTip: change voice mid-script with a line like\n[hindi male news]\n[english female british]\n[pause 1]</string>
+    <string name="help_text">Prompt words: marathi · hindi · english · male · female · happy · sad · angry · news · story · fear · surprise · slow · fast · american · british · indian, or a voice name (heart, arjun, priyamvada…). Marathi/Hindi words work too: पुरुष, महिला, आनंदी, दुःखी, राग, बातमी, कथा, हळू.</string>
+</resources>
