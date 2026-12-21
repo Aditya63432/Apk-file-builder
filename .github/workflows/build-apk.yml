@@ -3,6 +3,7 @@ name: Build Free Voice Studio APK
 on:
   push:
     branches: [free-voice-studio]
+    paths-ignore: ["colab/**"]
   workflow_dispatch:
 
 permissions:
