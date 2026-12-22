@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToLong
@@ -165,6 +166,33 @@ fun OptionsScreen(state: UiState, vm: TradeViewModel) {
                         plan.warnings.forEach { Hint("⚠ $it", Amber) }
                     }
                     Hint("Buying options can lose the whole premium. Never size by hope: size by the stop.")
+                }
+            }
+        }
+        item {
+            val scope = rememberCoroutineScope()
+            var read by remember { mutableStateOf<ChainRead?>(null) }
+            var busy by remember { mutableStateOf(false) }
+            var err by remember { mutableStateOf<String?>(null) }
+            SectionCard("Live option chain reading", "Put-call ratio, max pain, support and resistance from open interest") {
+                Button(enabled = !busy && st.token.isNotBlank(), onClick = {
+                    busy = true; err = null
+                    scope.launch {
+                        try {
+                            val ch = Market.bestChain(idx.key, st.token, java.time.LocalDate.now(IST))
+                            read = ch?.let { OptionsAnalytics.read(it) }
+                            if (read == null) err = "No option chain data came back. This needs a live token and open markets."
+                        } catch (e: Exception) { err = e.message ?: "Could not load" }
+                        busy = false
+                    }
+                }) { Text(if (busy) "Loading..." else "Read ${idx.name} chain") }
+                if (st.token.isBlank()) Hint("Add your Upstox or FYERS token in More > Settings first.", Red)
+                err?.let { Hint(it, Red) }
+                read?.let { r ->
+                    Text("Expiry ${r.expiry}   Spot %,.2f".format(r.spot), fontSize = 12.sp, color = TextDim)
+                    Pill(r.bias, if (r.bias.startsWith("Bull") || r.bias.startsWith("Mildly bull")) Green else if (r.bias.contains("earish")) Red else Amber)
+                    r.notes.forEach { Text(it, fontSize = 12.sp) }
+                    Hint("Open interest shows where traders have positioned, not where price must go.")
                 }
             }
         }

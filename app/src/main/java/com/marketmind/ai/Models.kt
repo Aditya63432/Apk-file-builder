@@ -104,6 +104,7 @@ data class Tech(
     val reasons: List<String>,
     val cautions: List<String>,
     val pro: Pro,
+    val volRatio: Double? = null, // last candle volume vs recent average; null for indices
 )
 
 data class TradePlan(

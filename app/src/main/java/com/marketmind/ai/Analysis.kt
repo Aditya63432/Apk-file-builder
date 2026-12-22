@@ -145,7 +145,10 @@ object Analysis {
             score <= -35 -> "SHORT BIAS"
             else -> "WAIT"
         }
-        return Tech(last, vw, e9, e21, rsi, dayHigh, dayLow, orbHigh, orbLow, atr, sigma, signal, score, reasons, cautions, pro)
+        val vols = c.map { it.v }
+        val volRatio = if (vols.size >= 12 && vols.takeLast(11).dropLast(1).average() > 0.0)
+            vols.takeLast(2).dropLast(1).first() / vols.takeLast(12).dropLast(2).average() else null
+        return Tech(last, vw, e9, e21, rsi, dayHigh, dayLow, orbHigh, orbLow, atr, sigma, signal, score, reasons, cautions, pro, volRatio)
     }
 
     // ------------------------------------------------------------------
@@ -202,6 +205,16 @@ object Analysis {
         out += CheckItem("Good time of day", ses.quality >= 1, ses.label)
         out += CheckItem("Size fits your risk rule", qty > 0, if (qty > 0) "$qty units" else "Stop too wide for your risk limit")
         out += CheckItem("Within your daily rules", !disc.blocked, disc.reason ?: "Trades ${disc.tradesToday}/${disc.maxTrades}, loss streak ${disc.lossStreak}")
+        out += CheckItem(
+            "Volume backs the move",
+            tech.volRatio?.let { it >= 0.8 } ?: true,
+            tech.volRatio?.let { "Last candle volume %.1fx recent average".format(it) } ?: "Not available for indices",
+        )
+        out += CheckItem(
+            "Not overbought or oversold against you",
+            tech.rsi?.let { if (plan.long) it < 75 else it > 25 } ?: true,
+            tech.rsi?.let { "RSI %.0f".format(it) } ?: "Not enough data",
+        )
         val risk = Events.nearRisk(java.time.LocalDate.now(IST))
         out += CheckItem("No major scheduled event", risk.isEmpty(), risk.firstOrNull()?.let { "${it.title} (${it.date})" } ?: "Nothing big today or tomorrow")
         return out
@@ -216,8 +229,8 @@ object Analysis {
     fun grade(items: List<CheckItem>): Pair<String, String> {
         val ok = items.count { it.ok }
         return when {
-            ok >= 8 -> "A" to "Strong setup: most conditions line up."
-            ok >= 6 -> "B" to "Decent setup: be selective and keep size modest."
+            ok >= 9 -> "A" to "Strong setup: most conditions line up."
+            ok >= 7 -> "B" to "Decent setup: be selective and keep size modest."
             else -> "C" to "Weak setup: most conditions are missing. Skipping is a valid trade."
         }
     }

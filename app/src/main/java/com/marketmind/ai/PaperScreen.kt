@@ -80,6 +80,31 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
             }
         }
         item {
+            SectionCard("Performance report", "Real numbers from your paper trades, after costs") {
+                val pf = remember(b.trades) { PerfStats.of(b.trades) }
+                if (pf == null) Hint("No closed trades yet. Numbers appear after the first exit.")
+                else {
+                    MetricGrid(
+                        listOf(
+                            Triple("Trades", "${pf.trades}", TextDim),
+                            Triple("Win rate", "%.0f%%".format(pf.winRate), if (pf.winRate >= 50) Green else Amber),
+                            Triple("Average win", money(pf.avgWin), Green),
+                            Triple("Average loss", money(pf.avgLoss), Red),
+                            Triple("Profit factor", pf.profitFactor?.let { "%.2f".format(it) } ?: "n/a", if ((pf.profitFactor ?: 0.0) >= 1.3) Green else Amber),
+                            Triple("Per trade", signedMoney(pf.expectancy), pnlColor(pf.expectancy)),
+                            Triple("Net P&L", signedMoney(pf.netPnl), pnlColor(pf.netPnl)),
+                            Triple("Worst drop", money(pf.maxDrawdown), Red),
+                        ),
+                    )
+                    Hint(
+                        if (pf.trades < 50) "Only ${pf.trades} trades so far. Wait for 50 to 100 before trusting these numbers."
+                        else "Profit factor above 1.3 and a drawdown you can live with are the signs to look for.",
+                    )
+                    pf.bestLabel?.let { Hint("Most profitable so far: $it") }
+                }
+            }
+        }
+        item {
             SectionCard("Paper account", "Started with ${money(b.startCapital)}") {
                 MetricGrid(
                     listOf(
