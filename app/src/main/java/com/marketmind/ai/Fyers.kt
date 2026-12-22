@@ -55,19 +55,21 @@ object Fyers {
 
     // ---------------- login helper ----------------
 
-    fun loginUrl(appId: String, redirect: String): String =
-        "$HOST/api/v3/generate-authcode?client_id=${enc(appId)}&redirect_uri=${enc(redirect)}&response_type=code&state=marketmind"
+    fun loginUrl(appId: String, redirect: String, state: String = "marketmind"): String =
+        "$HOST/api/v3/generate-authcode?client_id=${enc(appId)}&redirect_uri=${enc(redirect)}&response_type=code&state=${enc(state)}"
 
     /** Accepts either the bare auth_code or the whole redirected address that contains auth_code=... */
     fun extractAuthCode(pasted: String): String {
         val t = pasted.trim()
         val m = Regex("[?&]auth_code=([^&#\\s]+)").find(t)
+        // An address without auth_code is the plain redirect address: sending it to FYERS only gives "invalid auth code".
+        require(m != null || !t.contains("://")) { "That address has no auth_code in it. Log in first, then copy the address of the page you land on." }
         return (m?.groupValues?.get(1) ?: t).trim()
     }
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    /** Exchanges the auth code for today's access token. The app secret is used once and never stored. Returns "APPID:TOKEN". */
+    /** Exchanges the auth code for today's access token. Returns "APPID:TOKEN". */
     suspend fun login(appId: String, secret: String, pasted: String): String = withContext(Dispatchers.IO) {
         val code = extractAuthCode(pasted)
         require(code.isNotBlank()) { "Paste the address you were sent to after logging in (it contains auth_code=...)" }

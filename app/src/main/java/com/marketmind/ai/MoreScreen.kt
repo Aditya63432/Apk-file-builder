@@ -121,6 +121,41 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (needs) permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.saveSettings(s.copy(bgAlerts = true))
     }
+    // FYERS login
+    val savedFyers = remember { FyersVault.load(ctx) }
+    var appId by rememberSaveable { mutableStateOf(savedFyers?.appId ?: "") }
+    var redirect by rememberSaveable { mutableStateOf(savedFyers?.redirect ?: "https://trade.fyers.in/api-login/redirect-uri/index.html") }
+    var secret by remember { mutableStateOf(savedFyers?.secret ?: "") }
+    var editing by rememberSaveable { mutableStateOf(savedFyers == null) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var pasted by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun rememberFyers(): Boolean = try {
+        FyersVault.save(ctx, FyersCreds(appId, redirect, secret))
+        true
+    } catch (e: Exception) {
+        msg = "Could not save the FYERS details on this phone."
+        false
+    }
+    fun finishFyers(c: FyersCreds, codeOrAddress: String) {
+        busy = true
+        msg = ""
+        vm.fyersLogin(c.appId, c.secret, codeOrAddress) { m ->
+            busy = false
+            msg = m
+            if (m.startsWith("FYERS token saved")) { pasted = ""; manual = false; editing = false }
+        }
+    }
+    val fyersLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val code = res.data?.getStringExtra(FyersLoginActivity.EXTRA_CODE)
+        val creds = FyersVault.load(ctx)
+        when {
+            code == null -> msg = res.data?.getStringExtra(FyersLoginActivity.EXTRA_ERROR)?.let { "Login failed: $it" } ?: "Login cancelled."
+            creds == null -> msg = "Login failed: enter your FYERS details again."
+            else -> finishFyers(creds, code)
+        }
+    }
     var token by remember(s.token) { mutableStateOf(s.token) }
     var capital by remember { mutableStateOf(s.capital.toString()) }
     var risk by remember { mutableStateOf(s.riskPct.toString()) }
@@ -132,7 +167,7 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             SectionCard("Live data: Upstox or FYERS") {
-                Hint("Paste a token to get live NSE prices. Upstox: its long-lived read-only Analytics Token works (generate it in your Upstox developer account); the daily access token also works. FYERS: use the FYERS login helper below, or paste \"APPID-100:ACCESS_TOKEN\" (with the colon). FYERS tokens expire every day at 6:30 AM. This app only reads prices and never places orders.")
+                Hint("Paste a token to get live NSE prices. Upstox: its long-lived read-only Analytics Token works (generate it in your Upstox developer account); the daily access token also works. FYERS: tap Connect FYERS below, or paste \"APPID-100:ACCESS_TOKEN\" (with the colon). FYERS tokens expire every day at 6:30 AM. This app only reads prices and never places orders.")
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     token, { token = it.trim() }, label = { Text("Token (Upstox, or FYERS as APPID:TOKEN)") }, singleLine = true,
@@ -143,28 +178,43 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
             }
         }
         item {
-            var appId by rememberSaveable { mutableStateOf("") }
-            var secret by remember { mutableStateOf("") } // never saved
-            var redirect by rememberSaveable { mutableStateOf("https://trade.fyers.in/api-login/redirect-uri/index.html") }
-            var pasted by remember { mutableStateOf("") }
-            var msg by remember { mutableStateOf("") }
-            val ctx = LocalContext.current
-            SectionCard("FYERS login helper", "Get today's FYERS token inside the app") {
-                Hint("One time: create an app at FYERS (myapi.fyers.in), allow Market Data, and set its Redirect URL to the address below. Each trading day: 1) open the FYERS login, 2) log in, 3) copy the address your browser lands on (it contains auth_code=) and paste it here, 4) tap Get token. Your App Secret is used once and is not stored.")
-                OutlinedTextField(appId, { appId = it.trim() }, label = { Text("App ID (like ABCD1234E5-100)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(redirect, { redirect = it.trim() }, label = { Text("Redirect URL (must match your FYERS app)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(secret, { secret = it.trim() }, label = { Text("App Secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Button(enabled = appId.isNotBlank() && redirect.isNotBlank(), onClick = {
-                    try {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Fyers.loginUrl(appId, redirect))))
-                    } catch (e: Exception) { msg = "Could not open the browser." }
-                }) { Text("1. Open FYERS login") }
-                OutlinedTextField(pasted, { pasted = it }, label = { Text("Paste the address (or auth_code)") }, modifier = Modifier.fillMaxWidth())
-                Button(enabled = appId.isNotBlank() && secret.isNotBlank() && pasted.isNotBlank(), onClick = {
-                    msg = "Working..."
-                    vm.fyersLogin(appId, secret, pasted) { m -> msg = m; if (m.startsWith("FYERS token saved")) { secret = ""; pasted = "" } }
-                }) { Text("2. Get token") }
-                if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("Login failed")) Red else Green)
+            SectionCard("Connect FYERS", "One tap, then log in on the FYERS page") {
+                if (editing) {
+                    Hint("One time: create an app at FYERS (myapi.fyers.in), allow Market Data, and set its Redirect URL to the address below.")
+                    OutlinedTextField(appId, { appId = it.trim() }, label = { Text("App ID (like ABCD1234E5-100)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(redirect, { redirect = it.trim() }, label = { Text("Redirect URL (must match your FYERS app)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(secret, { secret = it.trim() }, label = { Text("App Secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                    Hint("Saved only on this phone, with the App Secret encrypted. Your OTP and PIN are typed on the FYERS page and never saved.")
+                } else {
+                    Text("App ID $appId", fontSize = 12.sp, color = TextDim)
+                }
+                Button(enabled = !busy && appId.isNotBlank() && redirect.isNotBlank() && secret.isNotBlank(), onClick = {
+                    if (rememberFyers()) {
+                        msg = ""
+                        fyersLauncher.launch(FyersLoginActivity.intent(ctx, appId, redirect))
+                    }
+                }) { Text(if (busy) "Connecting..." else "Connect FYERS") }
+                if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("FYERS token saved")) Green else Red)
+                Hint("Do this once each trading day, after 6:30 AM.")
+                Row {
+                    if (!editing) {
+                        TextButton(onClick = { editing = true }) { Text("Change details") }
+                        TextButton(onClick = { FyersVault.clear(ctx); appId = ""; secret = ""; msg = ""; editing = true }) { Text("Forget") }
+                    }
+                    TextButton(onClick = { manual = !manual }) { Text(if (manual) "Hide paste" else "Paste instead") }
+                }
+                if (manual) {
+                    Hint("Use this only if the FYERS page does not load inside the app. Log in using the browser, copy the full address you land on (it contains auth_code=), and paste it here straight away. Each code works once.")
+                    OutlinedButton(enabled = appId.isNotBlank() && redirect.isNotBlank(), onClick = {
+                        try {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Fyers.loginUrl(appId, redirect))))
+                        } catch (e: Exception) { msg = "Could not open the browser." }
+                    }) { Text("Open in browser") }
+                    OutlinedTextField(pasted, { pasted = it }, label = { Text("Paste the address (or auth_code)") }, modifier = Modifier.fillMaxWidth())
+                    Button(enabled = !busy && appId.isNotBlank() && secret.isNotBlank() && pasted.isNotBlank(), onClick = {
+                        if (rememberFyers()) finishFyers(FyersCreds(appId, redirect, secret), pasted)
+                    }) { Text("Get token") }
+                }
             }
         }
         item {

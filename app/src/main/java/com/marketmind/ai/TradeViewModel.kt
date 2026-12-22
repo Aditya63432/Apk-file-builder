@@ -394,7 +394,7 @@ class TradeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------- settings ----------------
-    /** FYERS login helper: exchanges the pasted auth code for today's token and saves it. The secret is not stored. */
+    /** FYERS login helper: exchanges the auth code (or the pasted address holding it) for today's token and saves it. */
     fun fyersLogin(appId: String, secret: String, pasted: String, onDone: (String) -> Unit) {
         viewModelScope.launch {
             try {

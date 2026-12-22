@@ -19,6 +19,7 @@ Without an Upstox token the app runs in **demo mode** with simulated prices.
 ## Setup
 1. Install the APK from the repo's Releases page.
 2. In the app: More > Settings. Paste your Upstox token, set capital, risk and discipline rules.
+   For FYERS, enter your App ID and App Secret once, then tap **Connect FYERS** each trading day and log in. The token is picked up automatically.
 3. Verify the instrument keys of watchlist stocks (`NSE_EQ|<ISIN>`); add your own with "+ Add stock".
 
 ## Build
