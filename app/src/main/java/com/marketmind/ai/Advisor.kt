@@ -48,22 +48,23 @@ object Advisor {
 
         // ---- candidate setups (stocks only; indices are traded through options) ----
         val picks = stocks
-            .filter { it.tech.signal != "WAIT" && (it.grade == "A" || it.grade == "B") && it.qty > 0 }
+            .filter { it.tech.signal != "WAIT" && it.setup != null && it.setup.total >= state.settings.minScore - 15 && it.setup.blocks.all { b -> b.startsWith("Demo") } && it.qty > 0 }
             .map { c ->
                 val aligned = when (bias) {
                     1 -> c.long
                     -1 -> !c.long
                     else -> true
                 }
-                val verdict = if (c.grade == "A" && aligned) "CONSIDER" else "WATCH"
+                val strong = c.setup!!.total >= state.settings.minScore
+                val verdict = if (strong && aligned) "CONSIDER" else "WATCH"
                 val note = when {
                     !aligned -> "This goes against the index trend, so the odds are lower."
-                    c.grade == "B" -> "Most but not all conditions line up. Wait for confirmation."
+                    !strong -> "Close to your minimum score of ${state.settings.minScore}, but not there yet." + (if (c.setup.missing.isEmpty()) "" else " No points for missing data: ${c.setup.missing.joinToString(", ").lowercase()}.")
                     else -> "Conditions line up well."
                 }
                 Pick(c, verdict, note)
             }
-            .sortedWith(compareBy<Pick>({ it.verdict != "CONSIDER" }, { -abs(it.item.tech.score) }))
+            .sortedWith(compareBy<Pick>({ it.verdict != "CONSIDER" }, { -(it.item.setup?.total ?: 0) }))
             .take(3)
         val consider = picks.filter { it.verdict == "CONSIDER" }
 
@@ -106,7 +107,7 @@ object Advisor {
             scan.isEmpty() -> {
                 headline = "GATHERING DATA"
                 headlineColor = TextDim
-                detail = if (state.live || state.settings.token.isBlank()) "Scanning your watchlist. This takes about a minute." else "No analysis data yet. Check your Upstox token and connection."
+                detail = if (state.live || state.settings.token.isBlank()) "Scanning your watchlist. This takes about a minute." else "No analysis data yet. Check your FYERS or Upstox login and connection."
             }
             consider.isNotEmpty() -> {
                 headline = "SELECTIVE: ${consider.size} SETUP${if (consider.size > 1) "S" else ""} TO REVIEW"
@@ -116,7 +117,7 @@ object Advisor {
             else -> {
                 headline = "NO CLEAR EDGE"
                 headlineColor = Amber
-                detail = "Nothing meets the A-grade bar right now. Sitting out is a valid trade and protects your capital."
+                detail = "Nothing reaches your minimum score of ${state.settings.minScore} right now. Sitting out is a valid trade and protects your capital."
             }
         }
 
@@ -140,7 +141,7 @@ object Advisor {
                     steps += "Open ${top.inst.symbol} in Analyze and confirm the chart and checklist."
                     steps += "If you still like it, use Track this trade for the size and stop, then place the order yourself in your broker app."
                 } else {
-                    steps += "Nothing meets the A-grade bar. Wait, and keep background alerts on so the app tells you when one appears."
+                    steps += "Nothing reaches your minimum score. Wait, and keep background alerts on so the app tells you when one appears."
                 }
             }
         }
@@ -162,7 +163,7 @@ object Advisor {
         var optionIdea: String? = null
         if (!disc.blocked && ses.quality >= 1 && bias != null && bias != 0) {
             val topIdx = idx.maxByOrNull { abs(it.tech.score) }
-            if (topIdx != null && (topIdx.grade == "A" || topIdx.grade == "B")) {
+            if (topIdx != null && (topIdx.setup?.total ?: 0) >= state.settings.minScore - 10) {
                 val side = if (bias == 1) "CALL (CE)" else "PUT (PE)"
                 optionIdea = "${topIdx.inst.name} leans ${if (bias == 1) "bullish" else "bearish"}. If you trade options, the matching side is a $side near the money. " +
                     "Size it in the Options tab with a premium stop. Avoid buying options in the last hour or within a day of expiry unless you are experienced."

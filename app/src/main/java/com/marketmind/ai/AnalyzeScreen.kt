@@ -107,6 +107,12 @@ fun AnalyzeScreen(state: UiState, vm: TradeViewModel, onToRisk: (Prefill) -> Uni
                     tech.cautions.forEach { Text("⚠ $it", fontSize = 13.sp, color = Amber) }
                 }
             }
+            // ---- setup score ----
+            state.scan.firstOrNull { it.inst.key == inst.key }?.setup?.let { sc ->
+                item {
+                    SectionCard("Setup score: ${sc.total} of 100, ${sc.label}", "${if (sc.bullish) "Bullish" else "Bearish"} view, ${sc.strategy.lowercase()}") { ScoreBreakdown(sc) }
+                }
+            }
             // ---- market context ----
             item {
                 SectionCard("Market context", "Trend on several timeframes plus indicators") {
@@ -143,7 +149,7 @@ fun AnalyzeScreen(state: UiState, vm: TradeViewModel, onToRisk: (Prefill) -> Uni
             item {
                 SectionCard("Key levels", "Previous-day pivots and today's range") {
                     if (piv == null) {
-                        Hint("Previous-day levels are not available (they need a live Upstox token and market history).")
+                        Hint("Previous-day levels are not available (they need a live login and market history).")
                     } else {
                         val gap = state.candles.firstOrNull()?.o?.let { (it - piv.prevClose) / piv.prevClose * 100 }
                         MetricGrid(
@@ -232,7 +238,7 @@ fun AnalyzeScreen(state: UiState, vm: TradeViewModel, onToRisk: (Prefill) -> Uni
                 SectionCard("Pre-trade checklist", "Grade $grade: $gradeText") {
                     checks.forEach { c ->
                         Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
-                            Text(if (c.ok) "✔" else "✘", color = if (c.ok) Green else Red, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                            Text(if (!c.known) "–" else if (c.ok) "✔" else "✘", color = if (!c.known) TextDim else if (c.ok) Green else Red, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
                             Column {
                                 Text(c.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 Text(c.detail, fontSize = 11.sp, color = TextDim)

@@ -23,7 +23,8 @@ object Fyers {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-    private fun request(url: String, auth: String?, body: String? = null): String {
+    private suspend fun request(url: String, auth: String?, body: String? = null, pri: Pri = Pri.NORMAL): String {
+        if (auth != null) Gates.fyers.take(pri) // the login call is not a data request
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 20_000
@@ -36,11 +37,13 @@ object Fyers {
             c.outputStream.use { it.write(body.toByteArray()) }
         }
         val code = c.responseCode
+        if (code == 429) Gates.fyers.pause(65_000)
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
         if (code !in 200..299) throw IOException(describeError(code, text))
         // FYERS can also answer HTTP 200 with s = "error"
         val s = try { JSONObject(text).optString("s", "ok") } catch (e: Exception) { "ok" }
+        if (s == "error" && text.contains("-429")) Gates.fyers.pause(65_000)
         if (s == "error") throw IOException(describeError(code, text))
         return text
     }
@@ -86,7 +89,7 @@ object Fyers {
     suspend fun quotes(symbols: List<String>, auth: String): Map<String, Quote> = withContext(Dispatchers.IO) {
         val out = HashMap<String, Quote>()
         for (chunk in symbols.distinct().chunked(50)) {
-            val body = request("$HOST/data/quotes?symbols=${enc(chunk.joinToString(","))}", auth)
+            val body = request("$HOST/data/quotes?symbols=${enc(chunk.joinToString(","))}", auth, pri = Pri.EXIT)
             val arr = JSONObject(body).optJSONArray("d") ?: continue
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -95,7 +98,10 @@ object Fyers {
                 val last = v.optDouble("lp", Double.NaN)
                 if (last.isNaN() || last <= 0) continue
                 val pc = v.optDouble("prev_close_price", Double.NaN).takeIf { !it.isNaN() && it > 0 }
-                out[o.optString("n", v.optString("symbol", ""))] = Quote(last, pc)
+                out[o.optString("n", v.optString("symbol", ""))] = Quote(
+                    last, pc, System.currentTimeMillis(),
+                    v.optDouble("bid", 0.0), v.optDouble("ask", 0.0), v.optDouble("volume", 0.0),
+                )
             }
         }
         out
@@ -106,18 +112,18 @@ object Fyers {
         val list = ArrayList<Candle>(arr.length())
         for (i in 0 until arr.length()) {
             val a = arr.getJSONArray(i)
-            list.add(Candle(a.getLong(0) * 1000L, a.getDouble(1), a.getDouble(2), a.getDouble(3), a.getDouble(4), a.optDouble(5, 0.0)))
+            list.add(Candle(a.getLong(0) * 1000L, a.getDouble(1), a.getDouble(2), a.getDouble(3), a.getDouble(4), a.optDouble(5, 0.0), a.optDouble(6, 0.0)))
         }
         return list
     }
 
-    /** Today's candles, oldest first. */
-    suspend fun intraday(symbol: String, auth: String, minutes: Int = 1): List<Candle> = withContext(Dispatchers.IO) {
+    /** Candles for today, plus [days] calendar days before it, oldest first. [oi] adds open interest for futures. */
+    suspend fun intraday(symbol: String, auth: String, minutes: Int = 1, days: Int = 0, oi: Boolean = false, pri: Pri = Pri.NORMAL): List<Candle> = withContext(Dispatchers.IO) {
         val now = ZonedDateTime.now(IST)
-        val from = now.toLocalDate().atStartOfDay(IST).toEpochSecond()
+        val from = now.toLocalDate().minusDays(days.toLong()).atStartOfDay(IST).toEpochSecond()
         val to = now.toEpochSecond()
-        val url = "$HOST/data/history?symbol=${enc(symbol)}&resolution=$minutes&date_format=0&range_from=$from&range_to=$to&cont_flag=1"
-        parseCandles(request(url, auth)).sortedBy { it.t }
+        val url = "$HOST/data/history?symbol=${enc(symbol)}&resolution=$minutes&date_format=0&range_from=$from&range_to=$to&cont_flag=1${if (oi) "&oi_flag=1" else ""}"
+        parseCandles(request(url, auth, pri = pri)).sortedBy { it.t }
     }
 
     /** Daily candles between two dates (inclusive), oldest first. A single request covers at most 366 days, so long ranges are split. */
@@ -127,7 +133,7 @@ object Fyers {
         while (!end.isBefore(from)) {
             val start = maxOf(from, end.minusDays(360))
             val url = "$HOST/data/history?symbol=${enc(symbol)}&resolution=D&date_format=1&range_from=$start&range_to=$end&cont_flag=1"
-            out.addAll(parseCandles(request(url, auth)))
+            out.addAll(parseCandles(request(url, auth, pri = Pri.SCAN)))
             end = start.minusDays(1)
         }
         out.distinctBy { it.t }.sortedBy { it.t }
@@ -138,6 +144,13 @@ object Fyers {
     private fun expiryDate(s: String): LocalDate? = try {
         LocalDate.parse(s, java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy"))
     } catch (e: Exception) { null }
+
+    private fun oiChange(o: JSONObject?): Double = when {
+        o == null -> 0.0
+        o.has("oich") -> o.optDouble("oich", 0.0)
+        o.has("prev_oi") -> o.optDouble("oi", 0.0) - o.optDouble("prev_oi", 0.0)
+        else -> 0.0
+    }
 
     /** Parses an option-chain response into rows. Pure function. */
     internal fun parseChain(body: String, expiry: String): OptChain {
@@ -163,8 +176,11 @@ object Fyers {
                 c?.optString("symbol", "")?.takeIf { it.isNotBlank() }, p?.optString("symbol", "")?.takeIf { it.isNotBlank() },
                 c?.optDouble("ltp", 0.0) ?: 0.0, p?.optDouble("ltp", 0.0) ?: 0.0,
                 c?.optDouble("ask", 0.0) ?: 0.0, p?.optDouble("ask", 0.0) ?: 0.0,
-                0.0, 0.0, 0.0, 0.0, // FYERS does not give greeks here; the paper trader falls back to a 0.5 delta estimate
+                0.0, 0.0, 0.0, 0.0, // filled in by OptionsAnalytics.withGreeks from the live premium
                 c?.optDouble("oi", 0.0) ?: 0.0, p?.optDouble("oi", 0.0) ?: 0.0,
+                oiChange(c), oiChange(p),
+                c?.optDouble("volume", 0.0) ?: 0.0, p?.optDouble("volume", 0.0) ?: 0.0,
+                c?.optDouble("bid", 0.0) ?: 0.0, p?.optDouble("bid", 0.0) ?: 0.0,
             )
         }
         val callOi = data.optDouble("callOi", strikes.sumOf { it.callOi })
@@ -173,41 +189,20 @@ object Fyers {
         return OptChain(expiry, spot, pcr, strikes)
     }
 
-    private val lotCache = HashMap<String, Int>()
-
-    /** Lot size from FYERS' public F&O symbol master. Streams the file and stops at the first match. Returns 0 if unknown. */
-    private suspend fun lotSize(optionSymbol: String): Int = withContext(Dispatchers.IO) {
-        val c = URL("https://public.fyers.in/sym_details/NSE_FO.csv").openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 30_000
-        try {
-            c.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    if (!line.contains(optionSymbol)) continue
-                    val f = line.split(',')
-                    if (f.size > 9 && f[9] == optionSymbol) return@useLines f[3].trim().toDoubleOrNull()?.toInt() ?: 0
-                }
-                0
-            }
-        } catch (e: Exception) {
-            0
-        }
-    }
-
     /** Chain for the nearest expiry at least one day away. */
-    suspend fun bestChain(underSymbol: String, auth: String, today: LocalDate): OptChain? = withContext(Dispatchers.IO) {
-        val first = request("$HOST/data/options-chain-v3?symbol=${enc(underSymbol)}&strikecount=12&timestamp=", auth)
+    suspend fun bestChain(underSymbol: String, under: String, auth: String, today: LocalDate): OptChain? = withContext(Dispatchers.IO) {
+        val first = request("$HOST/data/options-chain-v3?symbol=${enc(underSymbol)}&strikecount=12&timestamp=", auth, pri = Pri.SCAN)
         val expiries = JSONObject(first).optJSONObject("data")?.optJSONArray("expiryData") ?: return@withContext null
         for (i in 0 until expiries.length()) {
             val e = expiries.getJSONObject(i)
             val d = expiryDate(e.optString("date", "")) ?: continue
             if (!d.isAfter(today)) continue
             val stamp = e.optString("expiry", "")
-            val body = if (stamp.isBlank()) first else request("$HOST/data/options-chain-v3?symbol=${enc(underSymbol)}&strikecount=12&timestamp=${enc(stamp)}", auth)
+            // The first reply already holds the nearest expiry, so it is not requested again.
+            val body = if (i == 0 || stamp.isBlank()) first else request("$HOST/data/options-chain-v3?symbol=${enc(underSymbol)}&strikecount=12&timestamp=${enc(stamp)}", auth, pri = Pri.SCAN)
             val chain = parseChain(body, d.toString())
             if (chain.strikes.isEmpty()) continue
-            val sample = chain.strikes.firstNotNullOfOrNull { it.callKey } ?: return@withContext chain
-            val lot = lotCache[underSymbol] ?: lotSize(sample).also { if (it > 0) lotCache[underSymbol] = it }
+            val lot = Contracts.ensure(today)?.optionLot(under, d.toString()) ?: 0
             return@withContext chain.copy(lot = lot)
         }
         null

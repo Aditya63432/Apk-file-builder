@@ -13,7 +13,8 @@ import java.time.OffsetDateTime
 object Upstox {
     private const val BASE = "https://api.upstox.com"
 
-    private fun get(url: String, token: String): String {
+    private suspend fun get(url: String, token: String, pri: Pri = Pri.NORMAL): String {
+        Gates.upstox.take(pri)
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 15_000
@@ -22,6 +23,7 @@ object Upstox {
         val code = c.responseCode
         val stream = if (code in 200..299) c.inputStream else c.errorStream
         val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code == 429) Gates.upstox.pause(65_000)
         if (code !in 200..299) {
             val hint = if (code == 401) " (token invalid or expired)" else ""
             throw IOException("HTTP $code$hint ${body.take(120)}")
@@ -33,10 +35,10 @@ object Upstox {
     suspend fun ltp(keys: List<String>, token: String): Map<String, Quote> = withContext(Dispatchers.IO) {
         val q = keys.joinToString(",") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
         val body = try {
-            get("$BASE/v3/market-quote/ltp?instrument_key=$q", token)
+            get("$BASE/v3/market-quote/ltp?instrument_key=$q", token, Pri.EXIT)
         } catch (e: IOException) {
             if (e.message?.contains("HTTP 401") == true) throw e
-            get("$BASE/v2/market-quote/ltp?instrument_key=$q", token)
+            get("$BASE/v2/market-quote/ltp?instrument_key=$q", token, Pri.EXIT)
         }
         val data = JSONObject(body).getJSONObject("data")
         val out = HashMap<String, Quote>()
@@ -67,6 +69,20 @@ object Upstox {
             list.add(Candle(t, a.getDouble(1), a.getDouble(2), a.getDouble(3), a.getDouble(4), a.optDouble(5, 0.0)))
         }
         list.sortedBy { it.t }
+    }
+
+    /** 5-minute candles for the days before today, oldest first. */
+    suspend fun past5(key: String, token: String, from: java.time.LocalDate, to: java.time.LocalDate): List<Candle> = withContext(Dispatchers.IO) {
+        candles(get("$BASE/v3/historical-candle/${enc(key)}/minutes/5/$to/$from", token, Pri.SCAN))
+    }
+
+    private fun candles(body: String): List<Candle> {
+        val arr = JSONObject(body).getJSONObject("data").getJSONArray("candles")
+        return (0 until arr.length()).mapNotNull { i ->
+            val a = arr.getJSONArray(i)
+            val t = try { OffsetDateTime.parse(a.getString(0)).toInstant().toEpochMilli() } catch (e: Exception) { return@mapNotNull null }
+            Candle(t, a.getDouble(1), a.getDouble(2), a.getDouble(3), a.getDouble(4), a.optDouble(5, 0.0), a.optDouble(6, 0.0))
+        }.sortedBy { it.t }
     }
 
     /** Daily candles between two dates (inclusive), oldest first. */
@@ -114,6 +130,8 @@ object Upstox {
                     md(c, "ltp"), md(p, "ltp"), md(c, "ask_price"), md(p, "ask_price"),
                     gk(c, "delta"), gk(p, "delta"), gk(c, "iv"), gk(p, "iv"),
                     md(c, "oi"), md(p, "oi"),
+                    md(c, "oi") - md(c, "prev_oi"), md(p, "oi") - md(p, "prev_oi"),
+                    md(c, "volume"), md(p, "volume"), md(c, "bid_price"), md(p, "bid_price"),
                 ),
             )
         }

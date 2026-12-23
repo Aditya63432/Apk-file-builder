@@ -55,17 +55,23 @@ fun WatchlistPane(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 INDICES.forEach { idx ->
                     val q = state.quotes[idx.key]
                     val pct = q?.changePct()
                     AppCard(Modifier.weight(1f).clickable { onOpen(idx) }) {
                         Text(idx.name, fontSize = 12.sp, color = TextDim)
-                        Text(q?.let { "%,.2f".format(it.ltp) } ?: "--", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text(q?.let { "%,.2f".format(it.ltp) } ?: "--", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                         Text(pct?.let { "%+.2f%%".format(it) } ?: "", color = pnlColor(pct ?: 0.0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
+        }
+        item {
+            HeatmapCard("Heatmap", "Today's change for your watchlist", state.watchlist.mapNotNull { i -> state.quotes[i.key]?.changePct()?.let { i.symbol to it } }, "Waiting for prices.")
+        }
+        item {
+            HeatmapCard("Sector strength", "Today's change by sector index", state.brain?.sectors ?: emptyList(), "Sector prices are not available right now. They need a live login.")
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -109,8 +115,8 @@ fun AddStockDialog(onDismiss: () -> Unit, onAdd: (String, String, String) -> Uni
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(sym, { sym = it }, label = { Text("Symbol (e.g. WIPRO)") }, singleLine = true)
                 OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, singleLine = true)
-                OutlinedTextField(key, { key = it }, label = { Text("Upstox instrument key") }, singleLine = true)
-                Hint("Equity keys look like NSE_EQ|<ISIN>. Find the ISIN in Upstox's instrument list.")
+                OutlinedTextField(key, { key = it }, label = { Text("Instrument key") }, singleLine = true)
+                Hint("With FYERS, type its name: NSE:WIPRO-EQ or BSE:SBIN-A. With Upstox, use NSE_EQ|<ISIN> or BSE_EQ|<ISIN>.")
             }
         },
         confirmButton = { TextButton(onClick = { onAdd(sym, name, key) }) { Text("Add") } },

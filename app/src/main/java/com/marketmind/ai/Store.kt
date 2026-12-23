@@ -7,11 +7,30 @@ import org.json.JSONObject
 /** Everything is stored privately on this phone only (app-private SharedPreferences). */
 class Store(ctx: Context) {
     internal val sp = ctx.getSharedPreferences("marketmind", Context.MODE_PRIVATE)
+    // The broker token lives in its own file, which is left out of Android's cloud backup.
+    private val auth = ctx.getSharedPreferences("auth", Context.MODE_PRIVATE)
+
+    init {
+        Archive.init(ctx)
+        Contracts.dir = ctx.filesDir
+        val old = sp.getString("token", null)
+        if (old != null) {
+            auth.edit().putString("token", old).commit()
+            sp.edit().remove("token").apply()
+        }
+        val day = sp.getString("gate_day", "") ?: ""
+        Gates.fyers.restore(day, sp.getInt("gate_used", 0))
+        Gates.fyers.onCount = { d, n -> if (n % 5 == 0) sp.edit().putString("gate_day", d).putInt("gate_used", n).apply() }
+        migrateHistory()
+    }
+
+    /** When the current token was saved. FYERS tokens stop working at 6:30 the next morning. */
+    fun tokenSavedAt(): Long = auth.getLong("token_at", 0L)
 
     fun loadSettings(): Settings {
         val d = Settings()
         return Settings(
-            token = sp.getString("token", "") ?: "",
+            token = auth.getString("token", "") ?: "",
             capital = sp.getFloat("capital", d.capital.toFloat()).toDouble(),
             riskPct = sp.getFloat("riskPct", d.riskPct.toFloat()).toDouble(),
             dailyLossPct = sp.getFloat("dailyLossPct", d.dailyLossPct.toFloat()).toDouble(),
@@ -23,12 +42,20 @@ class Store(ctx: Context) {
             smaFast = sp.getInt("smaFast", d.smaFast),
             smaSlow = sp.getInt("smaSlow", d.smaSlow),
             paperAuto = sp.getBoolean("paperAuto", d.paperAuto),
+            minScore = sp.getInt("minScore", d.minScore),
+            minRR = sp.getFloat("minRR", d.minRR.toFloat()).toDouble(),
+            maxOpen = sp.getInt("maxOpen", d.maxOpen),
+            profitTargetPct = sp.getFloat("profitTargetPct", d.profitTargetPct.toFloat()).toDouble(),
+            fnoAccount = sp.getBoolean("fnoAccount", d.fnoAccount),
+            fnoCapital = sp.getFloat("fnoCapital", d.fnoCapital.toFloat()).toDouble(),
+            pausedStrategies = HashSet(sp.getStringSet("paused", emptySet()) ?: emptySet()),
+            strategyVersion = sp.getInt("strategyVersion", d.strategyVersion),
         )
     }
 
     fun saveSettings(s: Settings) {
+        if ((auth.getString("token", "") ?: "") != s.token) auth.edit().putString("token", s.token).putLong("token_at", System.currentTimeMillis()).apply()
         sp.edit()
-            .putString("token", s.token)
             .putFloat("capital", s.capital.toFloat())
             .putFloat("riskPct", s.riskPct.toFloat())
             .putFloat("dailyLossPct", s.dailyLossPct.toFloat())
@@ -40,6 +67,14 @@ class Store(ctx: Context) {
             .putInt("smaFast", s.smaFast)
             .putInt("smaSlow", s.smaSlow)
             .putBoolean("paperAuto", s.paperAuto)
+            .putInt("minScore", s.minScore)
+            .putFloat("minRR", s.minRR.toFloat())
+            .putInt("maxOpen", s.maxOpen)
+            .putFloat("profitTargetPct", s.profitTargetPct.toFloat())
+            .putBoolean("fnoAccount", s.fnoAccount)
+            .putFloat("fnoCapital", s.fnoCapital.toFloat())
+            .putStringSet("paused", s.pausedStrategies)
+            .putInt("strategyVersion", s.strategyVersion)
             .apply()
     }
 
@@ -47,10 +82,10 @@ class Store(ctx: Context) {
     fun notified(): Set<String> = HashSet(sp.getStringSet("notified", emptySet()) ?: emptySet())
 
     fun markNotified(key: String) {
-        val set = HashSet(sp.getStringSet("notified", emptySet()) ?: emptySet())
-        set.add(key)
-        val trimmed = if (set.size > 300) set.toList().takeLast(200).toSet() else set
-        sp.edit().putStringSet("notified", trimmed).apply()
+        // Kept in order, so trimming drops the oldest keys and never a recent one.
+        val order = (sp.getString("notified_order", null)?.split('\n') ?: notified().toList()).filter { it != key && it.isNotBlank() } + key
+        val kept = order.takeLast(300)
+        sp.edit().putString("notified_order", kept.joinToString("\n")).putStringSet("notified", kept.toSet()).apply()
     }
 
     fun loadWatchlist(): List<Instrument> {

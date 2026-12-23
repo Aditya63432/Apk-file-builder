@@ -17,7 +17,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.ZonedDateTime
-import kotlin.math.abs
 
 /**
  * Foreground service that watches the market while the app is closed. It posts notifications and, if turned on,
@@ -28,6 +27,8 @@ class MonitorService : Service() {
     private var job: Job? = null
     private lateinit var store: Store
     private val lastSetup = HashMap<String, Long>()
+    private var scanJob: Job? = null
+    @Volatile private var ready: BrainResult? = null // a finished scan waiting to be used once
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,6 +71,7 @@ class MonitorService : Service() {
             val now = ZonedDateTime.now(IST)
             val clock = "%02d:%02d:%02d".format(now.hour, now.minute, now.second)
             eventHeadsUp(now)
+            loginReminder(st, now)
             when {
                 st.token.isBlank() -> Notifier.updateMonitor(this, "Add your Upstox or FYERS token in the app to start monitoring")
                 !marketOpen(now) -> Notifier.updateMonitor(this, "Market closed. Monitoring resumes at 9:15 IST")
@@ -77,8 +79,13 @@ class MonitorService : Service() {
                     try {
                         cycle(st, now, n)
                         Notifier.updateMonitor(this, if (st.paperAuto) "Watching and paper trading. Last check $clock" else "Watching the market. Last check $clock")
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
+                        android.util.Log.w("MarketMind", "monitor cycle failed", e)
                         Notifier.updateMonitor(this, "Connection problem at $clock: ${e.message?.take(60) ?: "unknown"}")
+                        if (e.message?.contains("invalid or expired") == true) loginAlert(st, now)
+                        offlineExits(st, now)
                     }
                 }
             }
@@ -86,6 +93,33 @@ class MonitorService : Service() {
             delay(15_000)
         }
     }
+
+    private fun once(key: String, title: String, text: String) {
+        if (key !in store.notified() && Notifier.alert(this, title, text)) store.markNotified(key)
+    }
+
+    private fun loginAlert(st: Settings, now: ZonedDateTime) =
+        once("login:${now.toLocalDate()}:${now.hour}", "${Market.providerName(st.token)} login needed", "Live prices have stopped, so alerts and paper trading are paused. Open the app and go to More > Settings.")
+
+    /** FYERS tokens end at 6:30 every morning. Remind the user before the market opens. */
+    private fun loginReminder(st: Settings, now: ZonedDateTime) {
+        if (!Market.isFyers(st.token) || now.dayOfWeek.value >= 6) return
+        val m = now.hour * 60 + now.minute
+        if (m < 8 * 60 + 45 || m > 15 * 60) return
+        val cut = now.toLocalDate().atTime(6, 30).atZone(IST).toInstant().toEpochMilli()
+        if (store.tokenSavedAt() < cut) once("reminder:${now.toLocalDate()}", "Connect FYERS for today", "Yesterday's login has ended. Open MarketMind AI > More > Settings and tap Connect FYERS.")
+    }
+
+    /** Runs the exit rules without prices: warns that stops are not being checked, and still closes at the end of the day. */
+    private fun offlineExits(st: Settings, now: ZonedDateTime) {
+        for ((acct, cap) in accounts(st)) store.updatePaper(cap, acct) { b ->
+            val r = PaperEngine.step(b, st, emptyMap(), null, now)
+            r.events.forEach { Notifier.alert(this, "Paper trade", it) }
+            r.book
+        }
+    }
+
+    private fun accounts(st: Settings): List<Pair<String, Double>> = listOf(MAIN to st.capital, FNO to st.fnoCapital)
 
     /** One heads-up per event per day (after 8:30 IST on weekdays) for big scheduled events today or tomorrow. */
     private fun eventHeadsUp(now: ZonedDateTime) {
@@ -105,48 +139,54 @@ class MonitorService : Service() {
         val instruments = INDICES + store.loadWatchlist()
         val positions = store.loadPositions()
         val alerts = store.loadAlerts().filter { !it.triggered }
-        val paperPos = if (st.paperAuto) store.loadPaper(st.capital).positions else emptyList()
+        val paperPos = accounts(st).flatMap { (a, c) -> store.loadPaper(c, a).positions }
         val keys = (instruments.map { it.key } + positions.map { it.key } + alerts.map { it.key } + paperPos.map { it.key }).distinct()
-        val quotes = Market.ltp(keys, st.token)
+        val quotes = Market.ltp(keys, st.token, 10_000)
         checkPriceAlerts(alerts, quotes)
         checkPositions(positions, quotes)
 
         val m = now.hour * 60 + now.minute
         val alertWindow = st.setupAlerts && m >= 9 * 60 + 30 && m < 15 * 60
         val paperWindow = st.paperAuto && m >= 9 * 60 + 30 && m < 15 * 60 + 15
-        var scan: List<ScanItem>? = null
-        if (n % 4 == 0 && (alertWindow || paperWindow)) {
-            val ses = Indicators.session(now)
-            val found = scanAll(st, quotes, instruments, ses)
-            scan = found
-            if (alertWindow) alertSetups(st, found)
-        }
-
-        if (st.paperAuto) {
-            // Fetch the live option chain only for an index that has a tradeable signal and no open option yet.
-            val chains = HashMap<String, OptChain>()
-            if (scan != null && paperWindow) {
-                val open = store.loadPaper(st.capital).positions
-                val want = scan.filter {
-                    it.inst.isIndex && it.tech.signal != "WAIT" && abs(it.tech.score) >= 50 && it.grade == "A" &&
-                        open.none { p -> p.underKey == it.inst.key }
-                }
-                for (w in want) {
-                    try {
-                        Market.bestChain(w.inst.key, st.token, now.toLocalDate())?.let { chains[w.inst.key] = it }
-                    } catch (e: Exception) {
-                        // chain unavailable this cycle: the engine simply skips the option entry
-                    }
-                    delay(250)
+        // The scan runs on its own, so a slow one never delays the stop-loss checks above and below.
+        if (n % 4 == 0 && (alertWindow || paperWindow) && scanJob?.isActive != true) {
+            scanJob = scope.launch {
+                try {
+                    ready = Brain.scan(st, instruments.filter { !it.isIndex }, now, 30_000)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("MarketMind", "scan failed", e)
                 }
             }
+        }
+        val brain = ready?.takeIf { System.currentTimeMillis() - it.at < 60_000 }
+        ready = null
+        if (brain != null && alertWindow) alertSetups(st, brain.items)
+
+        // Exits also run while paper trading is switched off, so no open position is forgotten.
+        val live = if (brain == null) quotes else brain.quotes + quotes
+        val rejects = ArrayList<Reject>()
+        for ((acct, cap) in accounts(st)) {
+            val before = store.loadPaper(cap, acct)
+            if (!st.paperAuto && before.positions.isEmpty()) continue
+            val other = accounts(st).filter { it.first != acct }.flatMap { (a, c) -> store.loadPaper(c, a).positions }
             var events: List<String> = emptyList()
-            store.updatePaper(st.capital) { b ->
-                val r = PaperEngine.step(b, st, quotes, scan, now, chains)
+            store.updatePaper(cap, acct) { b ->
+                val enabled = st.paperAuto && (acct == MAIN || st.fnoAccount)
+                val d = if (brain == null || !paperWindow || !enabled) null
+                else TradeSelector.decide(acct, b, other, st, brain.items, live, brain.chains, brain.futs, brain.regime.name, now)
+                d?.let { rejects += it.rejects }
+                val r = PaperEngine.step(b, st, live, brain?.items, now, d?.pick, if (acct == FNO) 1 else 0)
                 events = r.events
                 r.book
             }
-            events.forEach { Notifier.alert(this, "Paper trade", it) }
+            events.forEach { Notifier.alert(this, if (acct == FNO) "Paper trade (F&O account)" else "Paper trade", it) }
+        }
+        if (st.paperAuto) {
+            val old = store.loadRejects()
+            val new = RejectBook.follow(RejectBook.add(old, rejects), quotes, now)
+            if (new != old) store.saveRejects(new)
         }
 
         if (st.setupAlerts && n % 240 == 0) smaAlerts(st, instruments)
@@ -191,9 +231,7 @@ class MonitorService : Service() {
         val today = java.time.LocalDate.now(IST)
         val res = Screener.screen(instruments.filter { !it.isIndex }, st.smaFast, st.smaSlow, 1, false) { inst ->
             try {
-                val r = Market.daily(inst.key, st.token, today.minusDays(420), today)
-                delay(250)
-                r
+                Market.daily(inst.key, st.token, today.minusDays(420), today)
             } catch (e: Exception) {
                 null
             }
@@ -214,35 +252,13 @@ class MonitorService : Service() {
         }
     }
 
-    /** Analyses every instrument once, so both the setup alerts and the paper trader use the same result. */
-    private suspend fun scanAll(st: Settings, quotes: Map<String, Quote>, instruments: List<Instrument>, ses: Session): List<ScanItem> {
-        val neutral = Discipline(0, st.maxTrades, 0, st.maxLosses, 0.0, st.capital * st.dailyLossPct / 100, false, null)
-        val out = ArrayList<ScanItem>()
-        for (inst in instruments) {
-            val ltp = quotes[inst.key]?.ltp ?: continue
-            val candles = try {
-                Market.intraday(inst.key, st.token)
-            } catch (e: Exception) {
-                continue
-            }
-            delay(250)
-            val tech = Analysis.analyze(candles) ?: continue
-            val long = tech.score >= 0
-            val plan = Analysis.buildPlan(tech, candles, ltp, long, st.rr, null)
-            val risk = Analysis.plan(st.capital, st.riskPct, ltp, plan.stop, st.rr, long)
-            val checks = Analysis.checklist(tech, plan, if (inst.isIndex) 1 else risk.qty, ses, neutral)
-            val (grade, _) = Analysis.grade(checks)
-            out.add(ScanItem(inst, tech, plan, long, risk.qty, risk.riskAmount, grade, checks))
-        }
-        return out
-    }
-
     private fun alertSetups(st: Settings, scan: List<ScanItem>) {
         val disc = Analysis.discipline(store.loadJournal(), st)
         if (disc.blocked) return
         for (item in scan) {
             val tech = item.tech
-            if (tech.signal == "WAIT" || abs(tech.score) < 50 || item.grade != "A") continue
+            val setup = item.setup ?: continue
+            if (tech.signal == "WAIT" || setup.blocks.isNotEmpty() || setup.total < st.minScore) continue
             val key = "${item.inst.key}:${item.long}"
             val nowMs = System.currentTimeMillis()
             if (nowMs - (lastSetup[key] ?: 0L) < 45 * 60_000L) continue
@@ -250,10 +266,10 @@ class MonitorService : Service() {
             val sizeText = if (item.inst.isIndex) "Trade it via options: size it in the Options tab." else "Qty ${item.qty}, max loss ${money(item.risk)}."
             val sent = Notifier.alert(
                 this,
-                "$side setup: ${item.inst.symbol} (Grade A)",
+                "$side setup: ${item.inst.symbol} (score ${setup.total})",
                 "Entry ~%.2f  Stop %.2f  Target %.2f".format(item.plan.entry, item.plan.stop, item.plan.t2),
                 "Entry ~%.2f, stop %.2f, target 1 %.2f, target 2 %.2f.\n%s\nWhy: %s\nOpen the app to review the chart and checklist. Place any order yourself in your broker app. Not investment advice."
-                    .format(item.plan.entry, item.plan.stop, item.plan.t1, item.plan.t2, sizeText, tech.reasons.take(3).joinToString("; ")),
+                    .format(item.plan.entry, item.plan.stop, item.plan.t1, item.plan.t2, sizeText, setup.groups.sortedByDescending { it.points }.take(3).joinToString("; ") { it.why }),
             )
             if (sent) lastSetup[key] = nowMs
         }

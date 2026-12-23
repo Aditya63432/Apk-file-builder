@@ -187,13 +187,15 @@ object Analysis {
         )
         out += CheckItem(
             "Price on the right side of VWAP",
-            tech.vwap?.let { if (plan.long) tech.last > it else tech.last < it } ?: true,
-            tech.vwap?.let { "VWAP %.2f".format(it) } ?: "Not available for indices",
+            tech.vwap?.let { if (plan.long) tech.last > it else tech.last < it } ?: false,
+            tech.vwap?.let { "VWAP %.2f".format(it) } ?: "Not available for indices, so it earns nothing",
+            tech.vwap != null,
         )
         out += CheckItem(
             "Supertrend agrees",
-            p.supertrendUp?.let { it == plan.long } ?: true,
+            p.supertrendUp?.let { it == plan.long } ?: false,
             when (p.supertrendUp) { true -> "Bullish"; false -> "Bearish"; null -> "Not enough data" },
+            p.supertrendUp != null,
         )
         val trending = (plan.long && p.regime.trend == "Trending up") || (!plan.long && p.regime.trend == "Trending down")
         out += CheckItem("Market is trending your way", trending, p.regime.trend)
@@ -207,13 +209,15 @@ object Analysis {
         out += CheckItem("Within your daily rules", !disc.blocked, disc.reason ?: "Trades ${disc.tradesToday}/${disc.maxTrades}, loss streak ${disc.lossStreak}")
         out += CheckItem(
             "Volume backs the move",
-            tech.volRatio?.let { it >= 0.8 } ?: true,
-            tech.volRatio?.let { "Last candle volume %.1fx recent average".format(it) } ?: "Not available for indices",
+            tech.volRatio?.let { it >= 0.8 } ?: false,
+            tech.volRatio?.let { "Last candle volume %.1fx recent average".format(it) } ?: "Not available for indices, so it earns nothing",
+            tech.volRatio != null,
         )
         out += CheckItem(
             "Not overbought or oversold against you",
-            tech.rsi?.let { if (plan.long) it < 75 else it > 25 } ?: true,
+            tech.rsi?.let { if (plan.long) it < 75 else it > 25 } ?: false,
             tech.rsi?.let { "RSI %.0f".format(it) } ?: "Not enough data",
+            tech.rsi != null,
         )
         val risk = Events.nearRisk(java.time.LocalDate.now(IST))
         out += CheckItem("No major scheduled event", risk.isEmpty(), risk.firstOrNull()?.let { "${it.title} (${it.date})" } ?: "Nothing big today or tomorrow")
@@ -227,7 +231,7 @@ object Analysis {
     }
 
     fun grade(items: List<CheckItem>): Pair<String, String> {
-        val ok = items.count { it.ok }
+        val ok = items.count { it.ok && it.known }
         return when {
             ok >= 9 -> "A" to "Strong setup: most conditions line up."
             ok >= 7 -> "B" to "Decent setup: be selective and keep size modest."

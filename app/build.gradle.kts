@@ -12,16 +12,28 @@ android {
         applicationId = "com.marketmind.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // The GitHub build number, so every new APK counts as an update of the one before.
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "2.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+    }
+
+    // The permanent key comes from GitHub secrets. It is never stored in this repository.
+    val keyFile = System.getenv("SIGNING_KEYSTORE")
+    signingConfigs {
+        if (!keyFile.isNullOrBlank()) create("permanent") {
+            storeFile = file(keyFile)
+            storePassword = System.getenv("SIGNING_PASSWORD")
+            keyAlias = "marketmind"
+            keyPassword = System.getenv("SIGNING_PASSWORD")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the APK is installable out of the box.
-            // Replace with your own keystore before publishing to Play Store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Falls back to a throwaway debug key when no permanent key is set up. An APK signed that way cannot
+            // be installed over an earlier one.
+            signingConfig = signingConfigs.findByName("permanent") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -45,4 +57,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

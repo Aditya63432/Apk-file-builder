@@ -18,7 +18,7 @@ import kotlin.math.roundToLong
 @Composable
 fun OptionsScreen(state: UiState, vm: TradeViewModel) {
     val st = state.settings
-    var bank by rememberSaveable { mutableStateOf(false) }
+    var pick by rememberSaveable { mutableIntStateOf(0) }
     var isCall by rememberSaveable { mutableStateOf(true) }
     var spotText by rememberSaveable { mutableStateOf("") }
     var strikeText by rememberSaveable { mutableStateOf("") }
@@ -26,13 +26,15 @@ fun OptionsScreen(state: UiState, vm: TradeViewModel) {
     var ivText by rememberSaveable { mutableStateOf("14") }
     var premText by rememberSaveable { mutableStateOf("") }
     var stopText by rememberSaveable { mutableStateOf("") }
-    var lotText by rememberSaveable { mutableStateOf("75") }
+    var lotText by rememberSaveable { mutableStateOf("65") }
     var ivShift by rememberSaveable { mutableStateOf("0") }
 
-    val idx = if (bank) INDICES[1] else INDICES[0]
+    val idx = INDICES[pick]
+    val ctx = Contracts.book
+    fun lotOf(i: Int): String = (ctx?.future(Contracts.underlying(INDICES[i]), java.time.LocalDate.now(IST))?.lot ?: listOf(65, 30, 20)[i]).toString()
     val liveSpot = state.quotes[idx.key]?.ltp
     val spot = spotText.num() ?: liveSpot ?: 0.0
-    val step = Options.strikeStep(bank)
+    val step = if (pick == 0) 50.0 else 100.0
     val atm = if (spot > 0) (spot / step).roundToLong() * step else 0.0
     val strike = strikeText.num() ?: atm
     val days = max(dte.num() ?: 1.0, 0.01)
@@ -50,8 +52,9 @@ fun OptionsScreen(state: UiState, vm: TradeViewModel) {
         item {
             SectionCard("Option calculator", "Index options (Black-Scholes, theoretical values)") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("NIFTY", !bank, { bank = false; lotText = "75" }, Blue)
-                    Chip("BANKNIFTY", bank, { bank = true; lotText = "30" }, Blue)
+                    listOf("NIFTY", "BANK", "SENSEX").forEachIndexed { i, n -> Chip(n, pick == i, { pick = i; lotText = lotOf(i); strikeText = "" }, Blue) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("CALL (CE)", isCall, { isCall = true }, Green)
                     Chip("PUT (PE)", !isCall, { isCall = false }, Red)
                 }
@@ -72,7 +75,7 @@ fun OptionsScreen(state: UiState, vm: TradeViewModel) {
                     NumField("Market premium (optional)", premText, { premText = it }, Modifier.weight(1f))
                     NumField("Lot size", lotText, { lotText = it }, Modifier.weight(1f))
                 }
-                Hint("Enter the premium you see in your broker app and the calculator works out the implied volatility. Lot sizes are set by NSE and change from time to time, so check the current one.")
+                Hint("Enter the premium you see in your broker app and the calculator works out the implied volatility. Lot sizes are set by NSE and BSE and change from time to time, so check the current one.")
             }
         }
         if (g == null) {
@@ -180,7 +183,7 @@ fun OptionsScreen(state: UiState, vm: TradeViewModel) {
                     scope.launch {
                         try {
                             val ch = Market.bestChain(idx.key, st.token, java.time.LocalDate.now(IST))
-                            read = ch?.let { OptionsAnalytics.read(it) }
+                            read = ch?.let { OptionsAnalytics.read(it, idx.symbol) }
                             if (read == null) err = "No option chain data came back. This needs a live token and open markets."
                         } catch (e: Exception) { err = e.message ?: "Could not load" }
                         busy = false
@@ -192,6 +195,9 @@ fun OptionsScreen(state: UiState, vm: TradeViewModel) {
                     Text("Expiry ${r.expiry}   Spot %,.2f".format(r.spot), fontSize = 12.sp, color = TextDim)
                     Pill(r.bias, if (r.bias.startsWith("Bull") || r.bias.startsWith("Mildly bull")) Green else if (r.bias.contains("earish")) Red else Amber)
                     r.notes.forEach { Text(it, fontSize = 12.sp) }
+                    state.brain?.futMoves?.get(idx.key)?.let { Text("Futures today: ${it.text}.", fontSize = 12.sp, color = if (it.bullish) Green else Red) }
+                    val mins = (System.currentTimeMillis() - r.at) / 60_000
+                    Hint(if (mins < 1) "Read just now. FYERS open interest can lag the exchange." else "Read $mins minutes ago. FYERS open interest can lag the exchange.")
                     Hint("Open interest shows where traders have positioned, not where price must go.")
                 }
             }

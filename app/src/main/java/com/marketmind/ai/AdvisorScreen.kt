@@ -41,6 +41,9 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
             }
         }
 
+        item { OutlookCard(state, onOpen) }
+        item { AssistantCard(vm) }
+
         item {
             SectionCard("Your next steps") {
                 advice.steps.forEachIndexed { i, t ->
@@ -67,7 +70,7 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
         }
 
         item {
-            SectionCard("Market view", "From Nifty, Bank Nifty and your watchlist") {
+            SectionCard("Market view", "From Nifty, Bank Nifty, Sensex and your watchlist") {
                 state.scan.filter { it.inst.isIndex }.forEach { s ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(s.inst.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
@@ -82,11 +85,13 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
             }
         }
 
+        item { TopSetupsCard(state, onOpen) }
+
         if (!state.scan.isEmpty() && advice.picks.isEmpty()) {
             item {
                 AppCard(Modifier.fillMaxWidth()) {
                     Text("No stock setups worth a look", fontWeight = FontWeight.Bold)
-                    Hint("A setup needs a clear signal and at least 5 of 8 checklist items passing. None of your watchlist stocks qualify right now.")
+                    Hint("A setup needs a clear signal and a score near your minimum of ${state.settings.minScore}. None of your watchlist stocks qualify right now.")
                 }
             }
         }
@@ -104,7 +109,7 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
                         Column(horizontalAlignment = Alignment.End) {
                             Pill(p.verdict, c)
                             Spacer(Modifier.height(4.dp))
-                            Text("Grade ${it.grade}   score ${it.tech.score}", fontSize = 11.sp, color = TextDim)
+                            Text("Score ${it.setup?.total ?: 0} of 100, ${it.setup?.label ?: ""}", fontSize = 11.sp, color = TextDim)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -118,7 +123,7 @@ fun AdvisorScreen(state: UiState, vm: TradeViewModel, onOpen: (Instrument) -> Un
                     )
                     Text(p.note, fontSize = 13.sp, color = c)
                     Spacer(Modifier.height(4.dp))
-                    it.tech.reasons.take(3).forEach { r -> Text("• $r", fontSize = 12.sp, color = TextDim) }
+                    it.setup?.groups?.sortedByDescending { g -> g.points }?.take(3)?.forEach { g -> Text("• ${g.why} (${g.points}/${g.max})", fontSize = 12.sp, color = TextDim) }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { onOpen(it.inst) }) { Text("Open full analysis") }
                 }

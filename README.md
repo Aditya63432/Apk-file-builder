@@ -8,11 +8,20 @@ Decision-support app for **intraday NSE stocks and Nifty / Bank Nifty options**.
 - **Analyze:** candlestick chart (1m/5m/15m) with volume, EMA 9/21, VWAP, pivots; signal meter with reasons; multi-timeframe trend; market regime (trending vs choppy) and volatility; RSI, MACD, Bollinger, Supertrend; candlestick patterns; previous-day pivots, CPR and gap; auto trade plan (entry, stop, T1, T2, room to next level, trailing rule); 8-point pre-trade checklist with an A/B/C grade; Monte Carlo what-if.
 - **Options:** Black-Scholes pricing, Greeks, implied volatility from your premium, breakeven and chance of profit, strike ladder, what-if grid with time decay and IV change, lot sizing from your stop.
 - **Trades:** open positions with live P&L, R-multiple, stop/+1R/target alerts and breakeven button; journal with emotion tags, equity curve, expectancy, profit factor, drawdown, average R; position-size calculator.
-- **Trades > Paper:** an **auto paper trader**. With the switch on, a background service decides buys and sells on live data with virtual money: grade-A setups that agree with the index trend, risk-based size, stop, target, half booked at +1R, trailing, signal-flip exit and 15:15 square-off, with estimated costs and slippage. It keeps an account, equity curve, scorecard (win rate, profit factor, expectancy, drawdown, average R, by exit reason) and a decision log. It also **paper trades options**: on a grade-A Nifty or Bank Nifty signal it buys an ATM call or put from the live Upstox option chain (real lot size, nearest expiry at least a day away), with premium stop/target mapped from the index plan via delta. Buy-only, estimated option costs. It never sends a real order.
+- **Trades > Paper:** an **auto paper trader** with virtual money and two accounts: stocks, and futures and options. Each scan scores every index and watchlist stock, compares the stock, option and future for the setups that pass, and takes at most one trade per account. Options are only bought, never sold. It never sends a real order. It also shows the risk limits, the setups it said no to and what the price did next, results by strategy, score, market, time and exit, and a test of whether higher scores really did better.
 - **More:** price alerts, news headlines, settings (capital, risk %, daily loss, max trades, loss-streak limit, Upstox token) and **background alerts**.
 
+## Setup score
+0 to 100: market trend 20, price action 15, volume 15, options OI and PCR 15, support and resistance 10, India VIX 10, global markets 10, news 5. Missing or old data earns no points. The score counts agreement between checks. **It is not a chance of winning.** Trades are blocked when the live price is over 60 seconds old or the chart is over 5 minutes old. The minimum score to trade is 80 by default (More > Settings).
+
+## Data and history
+- FYERS Standard allows 5,000 data requests a day. The app counts its requests, stays under the limits, and stops scanning before it stops checking stops.
+- Finished paper trades are written to a permanent file on the phone. Resetting an account or updating the app does not remove them. Uninstalling does, so use More > Settings > Backup first.
+- A strategy is only suggested for pausing after 30 trades plus 10 later ones, and only with your approval.
+- Not available: Gift Nifty, FII and DII flows, futures with an Upstox login. Futures margin is an estimate.
+
 ## Background alerts
-Turn on More > Settings > "Watch the market for me". A foreground service (persistent notification) polls Upstox every 15 s during market hours and sends phone notifications for price alerts, stop / +1R / target of tracked trades, and A-grade setups (scanned every minute, 9:30 to 15:00 IST, respecting your daily rules, 45-minute cooldown per stock). It restarts after reboot. Set battery use to Unrestricted for reliability. It never places orders.
+Turn on More > Settings > "Watch the market for me". A foreground service (persistent notification) polls Upstox every 15 s during market hours and sends phone notifications for price alerts, stop / +1R / target of tracked trades, and setups at your minimum score (scanned every minute, 9:30 to 15:00 IST, respecting your daily rules, 45-minute cooldown per stock). It restarts after reboot. Set battery use to Unrestricted for reliability. It never places orders.
 
 Without an Upstox token the app runs in **demo mode** with simulated prices.
 
@@ -23,7 +32,7 @@ Without an Upstox token the app runs in **demo mode** with simulated prices.
 3. Verify the instrument keys of watchlist stocks (`NSE_EQ|<ISIN>`); add your own with "+ Add stock".
 
 ## Build
-GitHub Actions (`.github/workflows/build-apk.yml`) builds `MarketMindAI.apk` on every push to `main` and publishes it as a GitHub Release.
+GitHub Actions (`.github/workflows/build-apk.yml`) runs the tests, builds `MarketMindAI.apk` on every push to `main` and publishes it as a GitHub Release. Two repository secrets give every build the same signature, so updates install over the old version: `SIGNING_KEY_BASE64` (a PKCS12 keystore with the alias `marketmind`) and `SIGNING_PASSWORD`.
 
 ## Limits
-Signals are rule-based maths on recent prices, not predictions or advice. Option values are Black-Scholes estimates. No live option chain, no background alerts, no order placement. Trading can lose money quickly.
+Signals are rule-based maths on recent prices, not predictions or advice. Option values are Black-Scholes estimates. No order placement. Trading can lose money quickly.

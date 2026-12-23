@@ -163,6 +163,17 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
     var rr by remember { mutableStateOf(s.rr.toString()) }
     var maxTrades by remember { mutableStateOf(s.maxTrades.toString()) }
     var maxLosses by remember { mutableStateOf(s.maxLosses.toString()) }
+    var minScore by remember { mutableStateOf(s.minScore.toString()) }
+    var minRR by remember { mutableStateOf(s.minRR.toString()) }
+    var maxOpen by remember { mutableStateOf(s.maxOpen.toString()) }
+    var dayTarget by remember { mutableStateOf(s.profitTargetPct.toString()) }
+    var fnoCap by remember { mutableStateOf("%.0f".format(s.fnoCapital)) }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) vm.exportBackup { text -> (ctx.contentResolver.openOutputStream(uri, "wt") ?: error("The file could not be opened")).use { it.write(text.toByteArray()) } }
+    }
+    val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importBackup { (ctx.contentResolver.openInputStream(uri) ?: error("The file could not be opened")).use { it.readBytes().decodeToString() } }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -175,6 +186,7 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                 )
                 Hint("Stored only on this phone.")
                 Text(state.status, fontSize = 12.sp, color = if (state.live) Green else Amber)
+                if (state.usage.isNotBlank()) Hint(state.usage + ". Background scans stop before the limit so that stop-loss checks can continue.")
             }
         }
         item {
@@ -225,6 +237,18 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                 NumField("Default reward:risk", rr, { rr = it }, Modifier.fillMaxWidth())
                 NumField("Max trades per day", maxTrades, { maxTrades = it.filter(Char::isDigit) }, Modifier.fillMaxWidth())
                 NumField("Stop after this many losses in a row", maxLosses, { maxLosses = it.filter(Char::isDigit) }, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                Text("Paper trading", fontWeight = FontWeight.SemiBold)
+                NumField("Minimum setup score to trade (60 to 100)", minScore, { minScore = it.filter(Char::isDigit) }, Modifier.fillMaxWidth())
+                NumField("Minimum reward:risk after costs", minRR, { minRR = it }, Modifier.fillMaxWidth())
+                NumField("Max open positions per account", maxOpen, { maxOpen = it.filter(Char::isDigit) }, Modifier.fillMaxWidth())
+                NumField("Daily profit target % (0 = off)", dayTarget, { dayTarget = it }, Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Separate futures and options account", Modifier.weight(1f), fontSize = 14.sp)
+                    Switch(checked = s.fnoAccount, onCheckedChange = { vm.saveSettings(s.copy(fnoAccount = it)) })
+                }
+                NumField("Futures and options virtual capital (₹)", fnoCap, { fnoCap = it }, Modifier.fillMaxWidth())
+                Hint("A new capital amount applies after you reset that paper account. A higher minimum score means fewer trades. At 90 there may be none for days.")
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     vm.saveSettings(
@@ -236,10 +260,24 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                             rr = rr.num()?.takeIf { it > 0 } ?: s.rr,
                             maxTrades = maxTrades.toIntOrNull()?.takeIf { it > 0 } ?: s.maxTrades,
                             maxLosses = maxLosses.toIntOrNull()?.takeIf { it > 0 } ?: s.maxLosses,
+                            minScore = minScore.toIntOrNull()?.coerceIn(60, 100) ?: s.minScore,
+                            minRR = minRR.num()?.takeIf { it > 0 } ?: s.minRR,
+                            maxOpen = maxOpen.toIntOrNull()?.takeIf { it > 0 } ?: s.maxOpen,
+                            profitTargetPct = dayTarget.num()?.takeIf { it >= 0 } ?: s.profitTargetPct,
+                            fnoCapital = fnoCap.num()?.takeIf { it > 0 } ?: s.fnoCapital,
                         ),
                     )
                 }) { Text("Save") }
                 Hint("The rules are advisory warnings. Only you can stop yourself from taking another trade.")
+            }
+        }
+        item {
+            SectionCard("Backup", "Keep a copy of your journal, alerts, watchlist, settings and paper trades") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { saver.launch("MarketMindAI backup ${java.time.LocalDate.now(IST)}.json") }) { Text("Save backup") }
+                    OutlinedButton(onClick = { opener.launch(arrayOf("*/*")) }) { Text("Restore") }
+                }
+                Hint("The file does not contain your broker login or App Secret. Restoring adds to what is here and deletes nothing.")
             }
         }
         item {
@@ -257,8 +295,8 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Alert me to A-grade setups", fontWeight = FontWeight.SemiBold)
-                        Text("Scans your watchlist every minute from 9:30 to 15:00 and sends entry, stop, target and size", fontSize = 12.sp, color = TextDim)
+                        Text("Alert me to strong setups", fontWeight = FontWeight.SemiBold)
+                        Text("Scans every minute from 9:30 to 15:00 and, at your minimum score or above, sends entry, stop, target and size", fontSize = 12.sp, color = TextDim)
                     }
                     Switch(checked = s.setupAlerts, onCheckedChange = { vm.saveSettings(s.copy(setupAlerts = it)) })
                 }
@@ -274,7 +312,7 @@ fun SettingsPane(state: UiState, vm: TradeViewModel) {
                     }) { Text("Battery settings") }
                 }
                 Spacer(Modifier.height(6.dp))
-                Hint("For reliable alerts set the app's battery use to Unrestricted. On Xiaomi, Oppo, Vivo, Realme and Samsung phones also allow auto-start and remove the app from any sleeping or battery-saver list. Android may still pause apps in deep sleep, and alerts need an internet connection and a valid Upstox token.")
+                Hint("For reliable alerts set the app's battery use to Unrestricted. On Xiaomi, Oppo, Vivo, Realme and Samsung phones also allow auto-start and remove the app from any sleeping or battery-saver list. Android may still pause apps in deep sleep, and alerts need an internet connection and a valid FYERS or Upstox login.")
                 Hint("Alerts only tell you to look. They never place orders. You decide and trade in your broker app.")
             }
         }

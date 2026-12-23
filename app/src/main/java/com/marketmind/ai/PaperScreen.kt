@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,7 +25,9 @@ import kotlin.math.abs
 @Composable
 fun PaperPane(state: UiState, vm: TradeViewModel) {
     val s = state.settings
-    val b = state.paper
+    var acct by rememberSaveable { mutableStateOf(MAIN) }
+    val b = if (acct == FNO) state.paperFno else state.paper
+    val startCap = if (acct == FNO) s.fnoCapital else s.capital
     val ctx = LocalContext.current
     var confirmReset by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -64,7 +67,7 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Let the app trade for me (paper only)", fontWeight = FontWeight.SemiBold)
-                        Text("Buys and sells on live data using the A-grade setup rules. No real orders are ever sent.", fontSize = 12.sp, color = TextDim)
+                        Text("Buys and sells on live data when a setup reaches your minimum score of ${s.minScore}. No real orders are ever sent.", fontSize = 12.sp, color = TextDim)
                     }
                     Switch(
                         checked = s.paperAuto,
@@ -73,15 +76,37 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
                 }
                 Spacer(Modifier.height(6.dp))
                 when {
-                    s.token.isBlank() -> Hint("It needs your Upstox token and live market data. In demo mode it cannot trade.", Red)
+                    s.token.isBlank() -> Hint("It needs a FYERS or Upstox login and live market data. In demo mode it cannot trade.", Red)
                     s.paperAuto -> Hint("Running in the background during market hours (9:30 to 15:00 for entries, square-off at 15:15). Set battery to Unrestricted so Android does not stop it.", Green)
                     else -> Hint("Turned off.")
                 }
             }
         }
         item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Stocks account", acct == MAIN, { acct = MAIN })
+                Chip("Futures & options account", acct == FNO, { acct = FNO })
+            }
+            if (acct == FNO && !s.fnoAccount) Hint("This account is switched off in More > Settings.", Amber)
+        }
+        item {
+            val rs = remember(b, state.lastUpdate) { RiskEngine.state(b, s, state.quotes, java.time.ZonedDateTime.now(IST)) }
+            SectionCard("Risk today", if (rs.blocked == null) "New trades are allowed" else "New trades are stopped: ${rs.blocked}") {
+                MetricGrid(
+                    listOf(
+                        Triple("Booked today", signedMoney(rs.dayPnl), pnlColor(rs.dayPnl)),
+                        Triple("Open now", signedMoney(rs.openPnl), pnlColor(rs.openPnl)),
+                        Triple("Trades today", "${rs.entriesToday} of ${s.maxTrades}", TextMain),
+                        Triple("Losses in a row", "${rs.streak} of ${s.maxLosses}", TextMain),
+                        Triple("Open positions", "${rs.openCount} of ${s.maxOpen}", TextMain),
+                        Triple("Free virtual money", money(rs.free), TextMain),
+                    ),
+                )
+            }
+        }
+        item {
             SectionCard("Performance report", "Real numbers from your paper trades, after costs") {
-                val pf = remember(b.trades) { PerfStats.of(b.trades) }
+                val pf = remember(b) { PerfStats.of(b.trades, openIds) }
                 if (pf == null) Hint("No closed trades yet. Numbers appear after the first exit.")
                 else {
                     MetricGrid(
@@ -131,14 +156,21 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
                         Column(Modifier.weight(1f)) {
                             Text(if (p.isOpt) "BUY ${p.label}  ${p.qty / p.lot} lot${if (p.qty / p.lot > 1) "s" else ""} (qty ${p.qty})" else "${if (p.long) "LONG" else "SHORT"} ${p.symbol} x${p.qty}", fontWeight = FontWeight.Bold)
                             Text("Entry %.2f  Stop %.2f  Target %.2f".format(p.entry, p.stop, p.target), fontSize = 12.sp, color = TextDim)
-                            Text("Grade ${p.grade}, score ${p.score}${if (p.partial) ", half booked" else ""}", fontSize = 11.sp, color = TextDim)
+                            Text((if (p.total > 0) "Score ${p.total}, ${p.strategy.lowercase()}" else "Grade ${p.grade}, score ${p.score}") + if (p.partial) ", half booked" else "", fontSize = 11.sp, color = TextDim)
+                            if (p.lastAt > 0 && System.currentTimeMillis() - p.lastAt > 3 * 60_000 && ltp == null) Text("No live price. The stop is not being checked.", fontSize = 11.sp, color = Red)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(signedMoney(pnl), color = pnlColor(pnl), fontWeight = FontWeight.Bold)
                             Pill("%+.1fR".format(r), pnlColor(r))
                         }
                     }
-                    TextButton(onClick = { vm.closePaperNow(p.id) }) { Text("Close now") }
+                    if (p.total > 0) {
+                        val dir = if (p.long) 1 else -1
+                        Text("Target 1 %.2f, target 2 %.2f. Risk ${money(p.perUnit * p.initQty)}, reward %.1f times the risk after costs.".format(p.entry + dir * p.perUnit, p.target, p.rr), fontSize = 12.sp)
+                        if (p.note.isNotBlank()) Text("Why: ${p.note}", fontSize = 12.sp, color = TextDim)
+                        if (p.invalidIf.isNotBlank()) Text("Wrong if: ${p.invalidIf}", fontSize = 12.sp, color = TextDim)
+                    }
+                    TextButton(onClick = { vm.closePaperNow(p.id, acct) }) { Text("Close now") }
                 }
             }
         }
@@ -175,7 +207,7 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
         if (b.log.isNotEmpty()) {
             item {
                 SectionCard("Decision log", "What the app did and why") {
-                    b.log.takeLast(20).reversed().forEach { Text(it, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+                    b.log.takeLast(30).reversed().forEach { Text(it, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) }
                 }
             }
         }
@@ -194,14 +226,16 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
                 }
             }
         }
+        item { RejectsCard(state.rejects) }
+        item { LearningCards(state, vm) }
         item {
             SectionCard("How it decides") {
-                Hint("Entry: only grade-A setups with a signal score of 50 or more, and only if they agree with the Nifty and Bank Nifty trend. Entries run from 9:30 to 15:00 and at most 3 positions at once, one per stock, with a 45-minute wait before re-entering the same stock.")
-                Hint("Options: when Nifty or Bank Nifty gives a grade-A signal, it buys one at-the-money call (bullish) or put (bearish) from the live Upstox option chain, in whole lots using the real lot size, from the nearest expiry at least a day away. It only buys options, never sells or writes them. The option stop and target are the index stop and target scaled by the option's delta, with the stop between 12% and 35% of the premium. No new option after 14:30.")
-                Hint("Size: risks ${s.riskPct}% of paper equity per trade, with total position value capped at 3 times equity. Stop and target come from the trade plan (reward to risk ${s.rr}).")
+                Hint("Entry: every index and watchlist stock is scored out of 100 about once a minute. A trade needs at least ${s.minScore} points, fresh prices, agreement with the index trend for stocks, and a reward of ${s.minRR} times the risk after costs. Entries run from 9:30 to 15:00, one new trade at a time, with a 45-minute wait before trading the same name again.")
+                Hint("Choice: for each setup that passes, the app prices the stock, the option and the future where they exist, drops anything with wide or missing quotes, and takes the best one. Options are only bought, never sold, and not after 14:30. Futures need a FYERS login, and their margin is an estimate.")
+                Hint("Size: risks ${s.riskPct}% of the account per trade, in whole lots, and never more than the free virtual money.")
                 Hint("Exits: stop-loss, target, half booked at +1R with the stop moved to breakeven, trailing at +2R, an exit if the signal flips, and square-off at 15:15.")
-                Hint("Your rules apply: max ${s.maxTrades} trades a day, stop after ${s.maxLosses} losses in a row, stop at a ${s.dailyLossPct}% daily loss.")
-                Hint("Realism: fills are 0.02% worse than the live price and each round trip costs about 0.08% on shares. Options fill 0.5% worse than the ask, with flat brokerage, STT and GST estimated per trade. Prices are checked every 15 seconds, so a stop can fill beyond its level. Real fills, queues and gaps will still differ.", Amber)
+                Hint("Your rules apply to each account: max ${s.maxTrades} trades a day, ${s.maxOpen} open positions, stop after ${s.maxLosses} losses in a row, stop at a ${s.dailyLossPct}% daily loss including open losses.")
+                Hint("Realism: fills are 0.02% worse than the live price and each round trip costs about 0.08% on shares. Options fill 0.5% worse than the ask, with flat brokerage, STT and GST estimated per trade. Prices are checked every 15 seconds, so a stop can fill beyond its level. If live prices stop, the app warns you and closes at the last known price at 15:15. Real fills, queues and gaps will still differ.", Amber)
                 Hint("Paper results do not guarantee real results. This is a way to test the rules with no money at risk.")
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = { confirmReset = true }) { Text("Reset paper account") }
@@ -214,8 +248,8 @@ fun PaperPane(state: UiState, vm: TradeViewModel) {
             onDismissRequest = { confirmReset = false },
             containerColor = CardHigh,
             title = { Text("Reset paper account?") },
-            text = { Text("This deletes all paper positions, trades and the log, and restarts with ${money(s.capital)}. It cannot be undone.") },
-            confirmButton = { TextButton(onClick = { vm.resetPaper(); confirmReset = false }) { Text("Reset") } },
+            text = { Text("This closes the account without booking its open positions and restarts with ${money(startCap)}. Finished trades stay in the permanent history and in the learning reports.") },
+            confirmButton = { TextButton(onClick = { vm.resetPaper(acct); confirmReset = false }) { Text("Reset") } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
         )
     }

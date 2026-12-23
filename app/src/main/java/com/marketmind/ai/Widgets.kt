@@ -32,11 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.abs
 
-fun String.num(): Double? = replace(",", "").trim().toDoubleOrNull()
-fun money(v: Double) = "₹%,.2f".format(v)
-fun signedMoney(v: Double) = "${if (v >= 0) "+" else "-"}₹%,.2f".format(abs(v))
 fun pnlColor(v: Double) = if (v >= 0) Green else Red
 
 fun signalColor(signal: String) = when (signal) {
